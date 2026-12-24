@@ -260,6 +260,10 @@ html.noscroll,html.noscroll body{overflow:hidden}
 .sec .pick .chip[aria-pressed="true"]{background:var(--sc);border-color:var(--sc);color:var(--son)}
 .date-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;font-weight:700;font-size:14px}
 .date-row input{-webkit-appearance:none;appearance:none;flex:0 1 190px;min-width:0;min-height:44px;border:1.5px solid var(--line);border-radius:14px;padding:8px 12px;background:var(--card);color:var(--ink);font-size:16px}
+.rate-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px;font-weight:700;font-size:14px}
+.rate-row input{width:96px;min-width:0;min-height:44px;border:1.5px solid var(--line);border-radius:14px;padding:8px 12px;background:var(--card);color:var(--ink);font-size:16px;font-variant-numeric:tabular-nums}
+.rate-row .each{flex:1 0 100%;margin:0;font-weight:400}
+.own-rate{flex:1 0 100%;font-size:13px;color:var(--muted)}
 .day-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:18px 2px 8px;font-size:14px;font-weight:700}
 .day-head span{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .uneven{display:grid;gap:8px;margin-top:10px}
@@ -302,7 +306,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <div id="sheet-root"></div>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v3.2', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v3.3', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -345,6 +349,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       if(!e.cat){ const k=(e.desc||'').trim().toLowerCase(); if(LEGACY[k]){ e.cat=LEGACY[k]; e.desc=''; } else e.cat='Other'; }
       if(!e.cur) e.cur = x.currency;
       if(e.shares && (typeof e.shares!=='object' || !fractions(e.split, e.shares).ok)) delete e.shares;
+      if(e.rate!==undefined && !(typeof e.rate==='number' && e.rate>0 && isFinite(e.rate))) delete e.rate;
       if(!isDate(e.date)) e.date = '';     // dates are optional; older expenses have none
       if(typeof e.mode!=='string') e.mode = '';     // payment mode is optional; older expenses have none
     });
@@ -378,7 +383,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
   let editingId = null, openRows = new Set(), peopleMsg = '';
   let form = blankForm();
 
-  function blankForm(){ return {date: today(), cat: state.lastCat || 'Food', catNew:'', desc:'', amount:'', cur: (state.lastCur && (state.lastCur===state.currency || state.rates[state.lastCur])) ? state.lastCur : state.currency, payer: state.people.includes(state.lastPayer) ? state.lastPayer : (state.people[0] || ''), uneven:false, shares:{}, active:'', mode: modes().includes(state.lastMode) ? state.lastMode : '', modeNew:'', split:[...state.people]}; }
+  function blankForm(){ const f = {date: today(), cat: state.lastCat || 'Food', catNew:'', desc:'', amount:'', cur: (state.lastCur && (state.lastCur===state.currency || state.rates[state.lastCur])) ? state.lastCur : state.currency, payer: state.people.includes(state.lastPayer) ? state.lastPayer : (state.people[0] || ''), uneven:false, shares:{}, active:'', mode: modes().includes(state.lastMode) ? state.lastMode : '', modeNew:'', split:[...state.people]}; f.rate = tripRateTxt(f.cur); return f; }
+  function tripRateTxt(c){ return c===state.currency || !state.rates[c] ? '' : String(+(+state.rates[c]).toPrecision(6)); }
   const app = document.getElementById('app');
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const curs = () => [state.currency, ...Object.keys(state.rates)];
@@ -390,7 +396,11 @@ html.noscroll,html.noscroll body{overflow:hidden}
   };
   // base-currency cents shown in the chosen report currency
   const fmt = baseCents => { const v = state.view && rateOf(state.view) ? state.view : state.currency; return fmtIn(Math.round(baseCents / rateOf(v)), v); };
-  const baseCents = e => Math.round(e.amount * rateOf(e.cur) * 100);
+  // An expense can keep its own rate (main currency per 1 unit); without one it follows the trip rate.
+  const rateFor = e => e.cur===state.currency ? 1 : (e.rate || rateOf(e.cur));
+  const rateTxt = v => String(+(+v).toPrecision(6));
+  const ownRates = c => c===state.currency ? [] : state.expenses.filter(e => e.cur===c && e.rate && rateTxt(e.rate)!==rateTxt(rateOf(c)));
+  const baseCents = e => Math.round(e.amount * rateFor(e) * 100);
   const origTxt = e => fmtIn(Math.round(e.amount*100), e.cur);
   const toCents = v => Math.round(parseFloat(String(v).replace(/,/g,'')) * 100);
 
@@ -593,7 +603,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
           const who = e.shares ? esc(unevenTxt(e)) : n===state.people.length ? 'everyone' : e.split.map(esc).join(', ');
           return `<li class="exp ecard ${e.id===editingId?'editing':''}" tabindex="0" data-act="edit" data-id="${e.id}">
             ${catIco(e.cat)}
-            <span class="etxt"><b class="what">${esc(e.desc||e.cat)}</b><span class="esub">${esc(e.cat)} &bull; Paid by ${esc(e.payer)}${e.mode ? ' ('+esc(e.mode)+')' : ''} &bull; Split ${who}</span></span>
+            <span class="etxt"><b class="what">${esc(e.desc||e.cat)}</b><span class="esub">${esc(e.cat)} &bull; Paid by ${esc(e.payer)}${e.mode ? ' ('+esc(e.mode)+')' : ''}${ownRates(e.cur).includes(e) ? ' &bull; Rate '+rateTxt(e.rate) : ''} &bull; Split ${who}</span></span>
             <span class="eright"><b class="amt">${origTxt(e)}</b><span class="pill">${e.shares ? 'By share' : each+' each'}</span></span>
           </li>`; }).join('')}</ul>`).join('')}`
         : `<div class="card empty" style="margin-top:14px">No expenses yet. Tap Add expense to enter the first one.</div>`}
@@ -620,13 +630,13 @@ html.noscroll,html.noscroll body{overflow:hidden}
 `,
       currencies: `      <section>
         <h2>Currencies</h2>
-        <p class="hint">Expenses in other currencies are converted with these rates. Update them to what you actually paid at the money changer.</p>
+        <p class="hint">These are the starting rates for new expenses. Update one after each visit to the money changer: expenses already saved with their own rate stay as they are.</p>
         <div class="card cur-card">
           <label class="cur-row"><span>Main currency</span>
             <select data-f="currency" ${readOnly?'disabled':''}>${ALL_CURS.map(c=>`<option ${c===state.currency?'selected':''}>${c}</option>`).join('')}</select></label>
           ${Object.keys(state.rates).map(c=>`<div class="cur-row"><span>1 ${c} =</span>
             <span class="rate-in"><input inputmode="decimal" data-rate="${c}" value="${state.rates[c]}" aria-label="${c} to ${state.currency} rate" ${readOnly?'readonly':''}> ${state.currency}</span>
-            ${readOnly?'':`<button class="x" data-act="rm-cur" data-c="${c}" aria-label="Remove ${c}">×</button>`}</div>`).join('')}
+            ${readOnly?'':`<button class="x" data-act="rm-cur" data-c="${c}" aria-label="Remove ${c}">×</button>`}${ownRates(c).length ? `<span class="own-rate">${ownRates(c).length} ${c} expense${ownRates(c).length>1?'s use':' uses'} a different rate. <button type="button" class="linkbtn" data-act="rate-all" data-c="${c}">Use ${rateTxt(state.rates[c])} for all</button></span>` : ''}</div>`).join('')}
           ${readOnly?'':`<div class="cur-row"><select data-f="addcur" aria-label="Add a currency"><option value="">Add a currency…</option>${ALL_CURS.filter(c=>!curs().includes(c)).map(c=>`<option>${c}</option>`).join('')}</select></div>`}
           <div class="msg" id="curMsg" role="status"></div>
         </div>
@@ -719,11 +729,19 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(t.dataset.f==='addcur' && t.value){ state.rates[t.value] = 1; persist(); render(); const n = app.querySelector(`[data-rate="${t.value}"]`); if(n){ n.focus(); n.select(); } }
   });
 
+  const parseRate = t => { const v = String(t||'').replace(/[\s,]/g,''); return /^\d*\.?\d+$|^\d+\.$/.test(v) && +v>0 ? +v : NaN; };
+  // rate typed in the sheet; blank follows the trip rate
+  const formRate = () => form.cur===state.currency ? 1 : String(form.rate||'').trim() ? parseRate(form.rate) : rateOf(form.cur);
+  function rateLine(){
+    const amt = toCents(form.amount), v = formRate();
+    if(!(v>0)) return 'Type a rate above zero, or leave it blank to use the trip rate.';
+    return (amt>0 ? 'Total '+fmtIn(Math.round(amt*v), state.currency)+'. ' : '')+(String(form.rate||'').trim() ? 'This expense keeps this rate.' : 'Follows the trip rate.');
+  }
   function eachText(){
     const amt = toCents(form.amount), n = form.split.length;
     if(!(amt>0) || !n || form.uneven) return '';
     let t = fmtIn(Math.round(amt/n), form.cur)+' each';
-    if(form.cur!==state.currency) t += ' (≈ '+fmtIn(Math.round(amt*rateOf(form.cur)/n), state.currency)+')';
+    if(form.cur!==state.currency && formRate()>0) t += ' (≈ '+fmtIn(Math.round(amt*formRate()/n), state.currency)+')';
     return t;
   }
   function refreshKeepFocus(el){
@@ -740,6 +758,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const old = state.currency, rates = {};
     Object.keys(state.rates).forEach(c => { if(c!==nb) rates[c] = +(state.rates[c]/k).toPrecision(6); });
     rates[old] = +(1/k).toPrecision(6);
+    state.expenses.forEach(e => { if(e.rate) e.rate = +(e.rate/k).toPrecision(10); });     // own rates move with the main currency
     state.currency = nb; state.rates = rates; if(!curs().includes(state.view)) state.view = nb;
     persist(); render();
   }
@@ -801,6 +820,11 @@ html.noscroll,html.noscroll body{overflow:hidden}
     else if(act==='backup') backup();
     else if(act==='restore'){ const f = app.querySelector('#restoreFile'); if(f) f.click(); }
     else if(act==='view'){ state.view = t.dataset.c; persist(); render(); }
+    else if(act==='rate-all'){
+      const c = t.dataset.c, l = ownRates(c);
+      if(!confirm('Change '+l.length+' '+c+' expense'+(l.length>1?'s':'')+' to 1 '+c+' = '+rateTxt(state.rates[c])+' '+state.currency+'? Balances will change.')) return;
+      l.forEach(e => e.rate = state.rates[c]); persist(); render();
+    }
     else if(act==='rm-cur'){
       const c = t.dataset.c, n = state.expenses.filter(x=>x.cur===c).length;
       if(n){ flash('curMsg', n+' expense'+(n>1?'s are':' is')+' in '+c+'. Change or delete '+(n>1?'those':'it')+' first.'); return; }
@@ -835,7 +859,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     editingId = id || null;
     if(id){
       const x = state.expenses.find(z => z.id===id); if(!x) return;
-      form = {date:x.date||'', cat:x.cat, catNew:'', desc:x.desc||'', amount:String(x.amount), cur:x.cur, payer:x.payer, mode:x.mode||'', modeNew:'', uneven:!!x.shares, shares:{...(x.shares||{})}, active:'', split:[...x.split]};
+      form = {rate:x.rate ? rateTxt(x.rate) : '', date:x.date||'', cat:x.cat, catNew:'', desc:x.desc||'', amount:String(x.amount), cur:x.cur, payer:x.payer, mode:x.mode||'', modeNew:'', uneven:!!x.shares, shares:{...(x.shares||{})}, active:'', split:[...x.split]};
     } else form = blankForm();
     sheetOpen = true; sheetPeopleStep = !id && state.people.length===0; sheetMsg = ''; sheetOk = false; addedCount = 0;
     document.documentElement.classList.add('noscroll'); app.inert = true;
@@ -866,6 +890,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
           <input class="amount-big" data-ff="amount" value="${esc(form.amount)}" inputmode="decimal" placeholder="0.00" autocomplete="off" enterkeyhint="done" aria-label="Amount">
         </div>
         <div class="each" id="eachText">${eachText()}</div>
+        ${form.cur!==state.currency ? `<label class="rate-row"><span>1 ${esc(form.cur)} =</span><input data-ff="rate" value="${esc(form.rate)}" inputmode="decimal" placeholder="${tripRateTxt(form.cur)}" autocomplete="off" enterkeyhint="done" aria-label="Exchange rate for this expense"><span>${esc(state.currency)}</span><span class="each" id="rateText">${rateLine()}</span></label>` : ''}
         <label class="date-row"><span>Date</span><input type="date" data-ff="date" value="${esc(form.date)}"></label>
         <div class="sec s1">
           <div class="sec-head"><span class="sec-num">1</span><span class="sec-title">Category</span><span class="sec-hint">pick one</span></div>
@@ -939,6 +964,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(form.mode==='__new' && !mode) return flashSheet('Name the new payment mode, or pick one from the list.');
     if(!form.split.length) return flashSheet('Pick at least one person to share it.');
     cat = cats().find(c=>c.toLowerCase()===cat.toLowerCase()) || (cat.charAt(0).toUpperCase()+cat.slice(1));
+    const rate = formRate(); if(!(rate>0)) return flashSheet('Type an exchange rate above zero, or leave it blank to use the trip rate.');
     const split = splitNow(); let given = null;
     if(form.uneven){
       const chk = fractions(split, form.shares); if(!chk.ok) return flashSheet(chk.err);
@@ -947,15 +973,16 @@ html.noscroll,html.noscroll body{overflow:hidden}
     }
     if(mode) mode = modes().find(m=>m.toLowerCase()===mode.toLowerCase()) || (mode.charAt(0).toUpperCase()+mode.slice(1));
     const data = {date:isDate(form.date) ? form.date : '', cat, desc:form.desc.trim(), amount:amt/100, cur:form.cur, payer:form.payer, mode, split};
+    if(form.cur!==state.currency && String(form.rate||'').trim()) data.rate = rate;
     if(given){ data.shares = given; state.lastShares = {...given}; }
-    if(editingId){ const x = state.expenses.find(z=>z.id===editingId); delete x.shares; Object.assign(x, data); }
+    if(editingId){ const x = state.expenses.find(z=>z.id===editingId); delete x.shares; delete x.rate; Object.assign(x, data); }
     else state.expenses.push({id:'e'+Date.now().toString(36), ...data});
     state.lastCat = cat; state.lastCur = form.cur; state.lastPayer = form.payer; state.lastMode = mode;
     persist();
     if(editingId || !more){ closeSheet(true); return; }
     addedCount++;
     const shown = data.desc ? cat+': '+data.desc : cat;
-    form.cat = cat; form.catNew = ''; form.mode = mode; form.modeNew = ''; form.amount = ''; form.desc = '';     // date, payer, payment mode, currency and split stay for the next one
+    form.cat = cat; form.catNew = ''; form.mode = mode; form.modeNew = ''; form.amount = ''; form.desc = '';     // date, payer, payment mode, currency, rate and split stay for the next one
     sheetMsg = 'Saved '+shown+' ('+fmtIn(Math.round(amt), data.cur)+'). '+addedCount+' added so far.'; sheetOk = true;
     render(); renderSheet({focus:'[data-ff="amount"]'});
   }
@@ -964,11 +991,13 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(t.dataset.sh!==undefined){ form.shares[t.dataset.sh] = t.value; refreshShares(); return; }
     if(!t.dataset.ff) return;
     form[t.dataset.ff] = t.value;
+    if(t.dataset.ff==='rate' || t.dataset.ff==='amount'){ const rl = sheetRoot.querySelector('#rateText'); if(rl) rl.textContent = rateLine(); }
+    if(t.dataset.ff==='rate'){ const el = sheetRoot.querySelector('#eachText'); if(el) el.textContent = eachText(); }
     if(t.dataset.ff==='amount'){ const el = sheetRoot.querySelector('#eachText'); if(el) el.textContent = eachText(); refreshShares(); }
   });
   sheetRoot.addEventListener('change', e => {
     const t = e.target;
-    if(t.dataset.ff==='cur'){ form.cur = t.value; state.lastCur = t.value; persist(); renderSheet({focus:'[data-ff="amount"]'}); }
+    if(t.dataset.ff==='cur'){ form.cur = t.value; form.rate = tripRateTxt(form.cur); state.lastCur = t.value; persist(); renderSheet({focus:'[data-ff="amount"]'}); }
   });
   sheetRoot.addEventListener('submit', e => {
     e.preventDefault();
@@ -1149,7 +1178,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       ...people.map(p => [p, N(n(per[p].paid)), N(n(per[p].owe)), N(n(per[p].net))]),
       [B('Total'), NB(n(tot('paid'))), NB(n(tot('owe'))), NB(n(tot('net')))]];
     const expenses = [[H('#'),H('Date'),H('Category'),H('Details'),H('Paid by'),H('Payment mode'),H('Currency'),H('Amount'),H('Rate to '+cur),H('Amount ('+cur+')'),H('Split among'),H('Share each ('+cur+')')],
-      ...[...state.expenses].sort(byDate).map((e,i) => [i+1, D(e.date), e.cat, e.desc||'', e.payer, e.mode||'', e.cur, N(e.amount), {v:+(rateOf(e.cur)/rateOf(cur)).toFixed(6), s:6}, N(n(baseCents(e))), e.shares ? unevenTxt(e) : e.split.join(', '), e.shares ? 'By share' : N(n(Math.round(baseCents(e)/(e.split.length||1))))]),
+      ...[...state.expenses].sort(byDate).map((e,i) => [i+1, D(e.date), e.cat, e.desc||'', e.payer, e.mode||'', e.cur, N(e.amount), {v:+(rateFor(e)/rateOf(cur)).toFixed(6), s:6}, N(n(baseCents(e))), e.shares ? unevenTxt(e) : e.split.join(', '), e.shares ? 'By share' : N(n(Math.round(baseCents(e)/(e.split.length||1))))]),
       [B('Total'),'','','','','','','','',NB(n(total))]];
     const byCat = {}; state.expenses.forEach(e => { byCat[e.cat] = (byCat[e.cat]||0) + baseCents(e); });
     const cats = [[H('Category'), H('Amount ('+cur+')'), H('Share of trip')],
