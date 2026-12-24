@@ -258,6 +258,10 @@ html.noscroll,html.noscroll body{overflow:hidden}
 .sec .pick{margin-top:0;gap:6px}
 .sec .pick .chip{background:var(--card);border-color:transparent;padding:8px 13px;min-height:38px}
 .sec .pick .chip[aria-pressed="true"]{background:var(--sc);border-color:var(--sc);color:var(--son)}
+.date-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;font-weight:700;font-size:14px}
+.date-row input{-webkit-appearance:none;appearance:none;flex:0 1 190px;min-width:0;min-height:44px;border:1.5px solid var(--line);border-radius:14px;padding:8px 12px;background:var(--card);color:var(--ink);font-size:16px}
+.day-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:18px 2px 8px;font-size:14px;font-weight:700}
+.day-head span{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .uneven{display:grid;gap:8px;margin-top:10px}
 .un-row{display:grid;grid-template-columns:minmax(0,1fr) 104px;gap:2px 10px;align-items:center;background:var(--card);border-radius:14px;padding:8px 10px 8px 14px}
 .un-row b{overflow-wrap:anywhere}
@@ -298,7 +302,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <div id="sheet-root"></div>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v3.1', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v3.2', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -326,6 +330,10 @@ html.noscroll,html.noscroll body{overflow:hidden}
   }
   const pctTxt = v => +(v*100).toFixed(2)+'%';
   const unevenTxt = e => { const f = fractions(e.split, e.shares).f; return e.split.map(p => p+' '+pctTxt(f[p])).join(', '); };
+  // Dates are plain YYYY-MM-DD in the phone's own time zone.
+  const isDate = d => { if(!/^\d{4}-\d\d-\d\d$/.test(d||'')) return false; const t = new Date(d+'T00:00:00Z'); return !isNaN(t) && t.toISOString().slice(0,10)===d; };
+  const today = () => { const d = new Date(), z = n => String(n).padStart(2,'0'); return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate()); };
+  const dayTxt = d => d ? new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}) : 'No date';
   function normalize(x){
     if(!x || !Array.isArray(x.people) || !Array.isArray(x.expenses)) return null;
     if(!x.name) x.name = 'Trip expenses';
@@ -337,6 +345,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       if(!e.cat){ const k=(e.desc||'').trim().toLowerCase(); if(LEGACY[k]){ e.cat=LEGACY[k]; e.desc=''; } else e.cat='Other'; }
       if(!e.cur) e.cur = x.currency;
       if(e.shares && (typeof e.shares!=='object' || !fractions(e.split, e.shares).ok)) delete e.shares;
+      if(!isDate(e.date)) e.date = '';     // dates are optional; older expenses have none
       if(typeof e.mode!=='string') e.mode = '';     // payment mode is optional; older expenses have none
     });
     return x;
@@ -351,6 +360,16 @@ html.noscroll,html.noscroll body{overflow:hidden}
   const modes = () => [...DEFAULT_MODES, ...new Set(state.expenses.map(e=>e.mode).filter(m=>m && !DEFAULT_MODES.includes(m)))];
   // [mode, base cents] biggest first; expenses without a mode are grouped as "Not set"
   const modeTotals = () => { const by = new Map(); state.expenses.forEach(e => { const m = e.mode || 'Not set'; by.set(m, (by.get(m)||0) + baseCents(e)); }); return [...by].sort((a,b)=>b[1]-a[1]); };
+  const byDate = (a,b) => a.date===b.date ? 0 : !a.date ? 1 : !b.date ? -1 : a.date<b.date ? -1 : 1;     // undated last
+  // [{date, total, items}] oldest day first, undated last
+  function days(){
+    const out = [];
+    [...state.expenses].sort(byDate).forEach(e => {
+      let d = out[out.length-1]; if(!d || d.date!==e.date) out.push(d = {date:e.date, total:0, items:[]});
+      d.items.push(e); d.total += baseCents(e);
+    });
+    return out;
+  }
   const title = e => e.desc ? e.cat+': '+e.desc : e.cat;
   const ALL_CURS = ['PHP','TWD','USD','JPY','KRW','HKD','SGD','THB','VND','CNY','EUR','AUD','GBP'];
   const readOnly = false;
@@ -359,7 +378,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   let editingId = null, openRows = new Set(), peopleMsg = '';
   let form = blankForm();
 
-  function blankForm(){ return {cat: state.lastCat || 'Food', catNew:'', desc:'', amount:'', cur: (state.lastCur && (state.lastCur===state.currency || state.rates[state.lastCur])) ? state.lastCur : state.currency, payer: state.people.includes(state.lastPayer) ? state.lastPayer : (state.people[0] || ''), uneven:false, shares:{}, active:'', mode: modes().includes(state.lastMode) ? state.lastMode : '', modeNew:'', split:[...state.people]}; }
+  function blankForm(){ return {date: today(), cat: state.lastCat || 'Food', catNew:'', desc:'', amount:'', cur: (state.lastCur && (state.lastCur===state.currency || state.rates[state.lastCur])) ? state.lastCur : state.currency, payer: state.people.includes(state.lastPayer) ? state.lastPayer : (state.people[0] || ''), uneven:false, shares:{}, active:'', mode: modes().includes(state.lastMode) ? state.lastMode : '', modeNew:'', split:[...state.people]}; }
   const app = document.getElementById('app');
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const curs = () => [state.currency, ...Object.keys(state.rates)];
@@ -447,9 +466,9 @@ html.noscroll,html.noscroll body{overflow:hidden}
   function tableData(){
     const {per} = compute();
     const people = state.people;
-    const rows = state.expenses.map(e => {
+    const rows = [...state.expenses].sort(byDate).map(e => {
       const sh = shares(e), cents = baseCents(e);
-      return {label:title(e), sub:'Paid by '+e.payer+', '+origTxt(e), orig:origTxt(e), cur:e.cur, payer:e.payer, amount:toNum(cents), paid:cents, shares:sh, n:e.split.length, uneven:e.shares ? unevenTxt(e) : '',
+      return {label:title(e), date:e.date, sub:(e.date ? dayTxt(e.date)+'. ' : '')+'Paid by '+e.payer+', '+origTxt(e), orig:origTxt(e), cur:e.cur, payer:e.payer, amount:toNum(cents), paid:cents, shares:sh, n:e.split.length, uneven:e.shares ? unevenTxt(e) : '',
               paidCells: people.map(p => p===e.payer ? cents : 0), shareCells: people.map(p => sh[p]||0)};
     });
     return {per, people, rows};
@@ -499,6 +518,12 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const q = o.with, diff = Math.abs(o.owes-o.owed);
     const net = o.owes===o.owed ? 'They cancel out, so nobody pays.' : (o.owes>o.owed ? esc(p)+' pays '+esc(q) : esc(q)+' pays '+esc(p))+' '+fmt(diff)+'.';
     return `<div>With ${esc(q)}: ${esc(p)} owes ${fmt(o.owes)}, ${esc(q)} owes ${esc(p)} ${fmt(o.owed)}. ${net}</div>`;
+  }
+  // Home list: newest day first. Without any dates it is one plain list.
+  function dayGroups(){
+    if(!state.expenses.some(e=>e.date)) return [{items:state.expenses}];
+    const all = days().map(d => ({...d, head:true})), none = all.filter(d => !d.date);
+    return [...all.filter(d => d.date).reverse(), ...none];
   }
   function perPersonHtml(){
     if(!state.expenses.length || !state.people.length) return '<div class="card empty">Nothing to settle yet.</div>';
@@ -563,14 +588,14 @@ html.noscroll,html.noscroll body{overflow:hidden}
       expenses: `      <section>
         <h2>Expenses</h2>
         <p class="hint">Tap an expense to edit or delete it. Each one is split among the people you choose, equally or by share.</p>
-        ${state.expenses.length ? `<ul class="ecards">${state.expenses.map(e=>{
+        ${state.expenses.length ? `${dayGroups().map(g=>`${g.head ? `<h3 class="day-head">${dayTxt(g.date)}<span>${fmt(g.total)}</span></h3>` : ''}<ul class="ecards">${g.items.map(e=>{
           const n = e.split.length, each = fmt(Math.round(baseCents(e)/n));
           const who = e.shares ? esc(unevenTxt(e)) : n===state.people.length ? 'everyone' : e.split.map(esc).join(', ');
           return `<li class="exp ecard ${e.id===editingId?'editing':''}" tabindex="0" data-act="edit" data-id="${e.id}">
             ${catIco(e.cat)}
             <span class="etxt"><b class="what">${esc(e.desc||e.cat)}</b><span class="esub">${esc(e.cat)} &bull; Paid by ${esc(e.payer)}${e.mode ? ' ('+esc(e.mode)+')' : ''} &bull; Split ${who}</span></span>
             <span class="eright"><b class="amt">${origTxt(e)}</b><span class="pill">${e.shares ? 'By share' : each+' each'}</span></span>
-          </li>`; }).join('')}</ul>`
+          </li>`; }).join('')}</ul>`).join('')}`
         : `<div class="card empty" style="margin-top:14px">No expenses yet. Tap Add expense to enter the first one.</div>`}
       </section>
 
@@ -578,6 +603,12 @@ html.noscroll,html.noscroll body{overflow:hidden}
       cats: `      ${catRows.length?`<section>
         <h2>Spending by category</h2>
         <div class="card">${catRows.map(([c,v])=>`<div class="catrow"><span>${esc(c)} <span class="pct">${total?Math.round(v/total*100):0}%</span></span><b>${fmt(v)}</b><div class="bar" aria-hidden="true"><i style="left:0;width:${total?v/total*100:0}%;background:var(--brand)"></i></div></div>`).join('')}</div>
+      </section>`:''}
+
+`,
+      days: `      ${state.expenses.some(e=>e.date)?`<section>
+        <h2>Spending by day</h2>
+        <div class="card">${days().map(d=>`<div class="catrow"><span>${dayTxt(d.date)} <span class="pct">${total?Math.round(d.total/total*100):0}%</span></span><b>${fmt(d.total)}</b><div class="bar" aria-hidden="true"><i style="left:0;width:${total?d.total/total*100:0}%;background:var(--brand)"></i></div></div>`).join('')}</div>
       </section>`:''}
 
 `,
@@ -629,7 +660,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 `,
       export: `      <section>
         <h2>Export</h2>
-        <p class="hint">The Excel file has sheets for the summary, expenses, categories, payment modes, the overall table, payments per person, the offset details and the payments per expense. It opens in Excel, Numbers and Google Sheets.</p>
+        <p class="hint">The Excel file has sheets for the summary, expenses, days, categories, payment modes, the overall table, payments per person, the offset details and the payments per expense. It opens in Excel, Numbers and Google Sheets.</p>
         <div class="foot" style="margin-top:0">
           <button class="btn small" data-act="xlsx">Export to Excel</button>
           <button class="btn ghost small" data-act="tsv">Copy for Google Sheets</button>
@@ -659,7 +690,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       </section>`;
     let body;
     if(tab==='people') body = tabTitle('Travellers', state.name) + P.people + pillRow + P.balance;
-    else if(tab==='reports') body = tabTitle('Reports', state.name) + pillRow + P.cats + P.modes + P.overall + P.perperson;
+    else if(tab==='reports') body = tabTitle('Reports', state.name) + pillRow + P.days + P.cats + P.modes + P.overall + P.perperson;
     else if(tab==='more') body = tabTitle('More', state.name) + P.currencies + P.export + dataSection;
     else body = P.header + P.hero + P.tiles + `<button class="add-big" data-act="add">${IC.plus}<span>Add expense</span></button>` + P.expenses;
     const tabBtn = (id, label, icon) => `<button class="tab" data-act="tab" data-t="${id}" aria-current="${tab===id?'page':'false'}"><span class="ti">${icon}</span><span>${label}</span></button>`;
@@ -804,7 +835,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     editingId = id || null;
     if(id){
       const x = state.expenses.find(z => z.id===id); if(!x) return;
-      form = {cat:x.cat, catNew:'', desc:x.desc||'', amount:String(x.amount), cur:x.cur, payer:x.payer, mode:x.mode||'', modeNew:'', uneven:!!x.shares, shares:{...(x.shares||{})}, active:'', split:[...x.split]};
+      form = {date:x.date||'', cat:x.cat, catNew:'', desc:x.desc||'', amount:String(x.amount), cur:x.cur, payer:x.payer, mode:x.mode||'', modeNew:'', uneven:!!x.shares, shares:{...(x.shares||{})}, active:'', split:[...x.split]};
     } else form = blankForm();
     sheetOpen = true; sheetPeopleStep = !id && state.people.length===0; sheetMsg = ''; sheetOk = false; addedCount = 0;
     document.documentElement.classList.add('noscroll'); app.inert = true;
@@ -835,6 +866,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
           <input class="amount-big" data-ff="amount" value="${esc(form.amount)}" inputmode="decimal" placeholder="0.00" autocomplete="off" enterkeyhint="done" aria-label="Amount">
         </div>
         <div class="each" id="eachText">${eachText()}</div>
+        <label class="date-row"><span>Date</span><input type="date" data-ff="date" value="${esc(form.date)}"></label>
         <div class="sec s1">
           <div class="sec-head"><span class="sec-num">1</span><span class="sec-title">Category</span><span class="sec-hint">pick one</span></div>
           <div class="pick">${cats().map(c=>`<button type="button" class="chip" data-act="scat" data-c="${esc(c)}" aria-pressed="${c===form.cat}">${esc(c)}</button>`).join('')}<button type="button" class="chip" data-act="scat" data-c="__new" aria-pressed="${form.cat==='__new'}">+ New</button></div>
@@ -914,7 +946,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       if(typed.length){ given = {}; typed.forEach(p => given[p] = form.shares[p].trim()); }     // all blank is just an equal split
     }
     if(mode) mode = modes().find(m=>m.toLowerCase()===mode.toLowerCase()) || (mode.charAt(0).toUpperCase()+mode.slice(1));
-    const data = {cat, desc:form.desc.trim(), amount:amt/100, cur:form.cur, payer:form.payer, mode, split};
+    const data = {date:isDate(form.date) ? form.date : '', cat, desc:form.desc.trim(), amount:amt/100, cur:form.cur, payer:form.payer, mode, split};
     if(given){ data.shares = given; state.lastShares = {...given}; }
     if(editingId){ const x = state.expenses.find(z=>z.id===editingId); delete x.shares; Object.assign(x, data); }
     else state.expenses.push({id:'e'+Date.now().toString(36), ...data});
@@ -923,7 +955,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(editingId || !more){ closeSheet(true); return; }
     addedCount++;
     const shown = data.desc ? cat+': '+data.desc : cat;
-    form.cat = cat; form.catNew = ''; form.mode = mode; form.modeNew = ''; form.amount = ''; form.desc = '';     // payer, payment mode, currency and split stay for the next one
+    form.cat = cat; form.catNew = ''; form.mode = mode; form.modeNew = ''; form.amount = ''; form.desc = '';     // date, payer, payment mode, currency and split stay for the next one
     sheetMsg = 'Saved '+shown+' ('+fmtIn(Math.round(amt), data.cur)+'). '+addedCount+' added so far.'; sheetOk = true;
     render(); renderSheet({focus:'[data-ff="amount"]'});
   }
@@ -1024,11 +1056,11 @@ html.noscroll,html.noscroll body{overflow:hidden}
   async function copyForSheets(){
     if(!state.expenses.length){ note('Add an expense first.', 'exportMsg'); return; }
     const d = tableData(), cur = viewCode(), f = c => toNum(c).toFixed(2);
-    const lines = [['Expense','Paid by','Amount paid ('+cur+')', ...d.people]];
-    d.rows.forEach(r => { lines.push([r.label, r.payer, r.amount.toFixed(2), ...r.paidCells.map(f)]); lines.push([r.uneven ? 'Divided: '+r.uneven : 'Divided by '+r.n, '', '', ...r.shareCells.map(c=>f(-c))]); });
-    lines.push(['Paid','','', ...d.people.map(p=>f(d.per[p].paid))]);
-    lines.push(['Share of costs','','', ...d.people.map(p=>f(d.per[p].owe))]);
-    lines.push(['Net','','', ...d.people.map(p=>f(d.per[p].net))]);
+    const lines = [['Date','Expense','Paid by','Amount paid ('+cur+')', ...d.people]];
+    d.rows.forEach(r => { lines.push([r.date, r.label, r.payer, r.amount.toFixed(2), ...r.paidCells.map(f)]); lines.push(['', r.uneven ? 'Divided: '+r.uneven : 'Divided by '+r.n, '', '', ...r.shareCells.map(c=>f(-c))]); });
+    lines.push(['', 'Paid','','', ...d.people.map(p=>f(d.per[p].paid))]);
+    lines.push(['', 'Share of costs','','', ...d.people.map(p=>f(d.per[p].owe))]);
+    lines.push(['', 'Net','','', ...d.people.map(p=>f(d.per[p].net))]);
     const text = lines.map(r => r.map(x => String(x).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n');
     note(await copyText(text) ? 'Copied. In Google Sheets, tap a cell and paste.' : 'Could not copy. Use Export to Excel instead.', 'exportMsg');
   }
@@ -1060,19 +1092,20 @@ html.noscroll,html.noscroll body{overflow:hidden}
   const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
   const xmlEsc = t => String(t).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const colName = i => { let s='', n=i+1; while(n>0){ const m=(n-1)%26; s=String.fromCharCode(65+m)+s; n=Math.floor((n-1)/26); } return s; };
-  // cell styles: 1 header, 2 number, 3 bold number, 4 bold text, 5 percent, 6 rate
-  const STYLES = XML+'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.0000"/></numFmts>'
+  // cell styles: 1 header, 2 number, 3 bold number, 4 bold text, 5 percent, 6 rate, 7 date
+  const STYLES = XML+'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="0.0000"/><numFmt numFmtId="165" formatCode="d\\ mmm\\ yyyy"/></numFmts>'
     +'<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
     +'<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEDF2FA"/><bgColor indexed="64"/></patternFill></fill></fills>'
     +'<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
     +'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-    +'<cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    +'<cellXfs count="8"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
     +'<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
     +'<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
     +'<xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'
     +'<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
     +'<xf numFmtId="9" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
-    +'<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
+    +'<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    +'<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
     +'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
   function sheetXml(rows){
     const widths = [];
@@ -1108,18 +1141,22 @@ html.noscroll,html.noscroll body{overflow:hidden}
   }
   function sheetsData(){
     const d = tableData(), cur = viewCode(), {per, people, rows} = d, n = toNum;
+    const D = d => d ? {v:Date.parse(d+'T00:00:00Z')/86400000+25569, s:7} : '';     // Excel counts days from 1900
     const H = v => ({v, s:1}), N = v => ({v, s:2}), NB = v => ({v, s:3}), B = v => ({v, s:4});
     const tot = k => people.reduce((a,p)=>a+per[p][k],0);
     const total = state.expenses.reduce((a,e)=>a+baseCents(e),0);
     const summary = [[H('Person'), H('Paid ('+cur+')'), H('Share of costs ('+cur+')'), H('Net ('+cur+', + gets back)')],
       ...people.map(p => [p, N(n(per[p].paid)), N(n(per[p].owe)), N(n(per[p].net))]),
       [B('Total'), NB(n(tot('paid'))), NB(n(tot('owe'))), NB(n(tot('net')))]];
-    const expenses = [[H('#'),H('Category'),H('Details'),H('Paid by'),H('Payment mode'),H('Currency'),H('Amount'),H('Rate to '+cur),H('Amount ('+cur+')'),H('Split among'),H('Share each ('+cur+')')],
-      ...state.expenses.map((e,i) => [i+1, e.cat, e.desc||'', e.payer, e.mode||'', e.cur, N(e.amount), {v:+(rateOf(e.cur)/rateOf(cur)).toFixed(6), s:6}, N(n(baseCents(e))), e.shares ? unevenTxt(e) : e.split.join(', '), e.shares ? 'By share' : N(n(Math.round(baseCents(e)/(e.split.length||1))))]),
-      [B('Total'),'','','','','','','',NB(n(total))]];
+    const expenses = [[H('#'),H('Date'),H('Category'),H('Details'),H('Paid by'),H('Payment mode'),H('Currency'),H('Amount'),H('Rate to '+cur),H('Amount ('+cur+')'),H('Split among'),H('Share each ('+cur+')')],
+      ...[...state.expenses].sort(byDate).map((e,i) => [i+1, D(e.date), e.cat, e.desc||'', e.payer, e.mode||'', e.cur, N(e.amount), {v:+(rateOf(e.cur)/rateOf(cur)).toFixed(6), s:6}, N(n(baseCents(e))), e.shares ? unevenTxt(e) : e.split.join(', '), e.shares ? 'By share' : N(n(Math.round(baseCents(e)/(e.split.length||1))))]),
+      [B('Total'),'','','','','','','','',NB(n(total))]];
     const byCat = {}; state.expenses.forEach(e => { byCat[e.cat] = (byCat[e.cat]||0) + baseCents(e); });
     const cats = [[H('Category'), H('Amount ('+cur+')'), H('Share of trip')],
       ...Object.entries(byCat).sort((a,b)=>b[1]-a[1]).map(([c,v]) => [c, N(n(v)), {v:total?+(v/total).toFixed(4):0, s:5}]),
+      [B('Total'), NB(n(total))]];
+    const byDay = [[H('Date'), H('Amount ('+cur+')'), H('Share of trip')],
+      ...days().map(d => [d.date ? D(d.date) : 'No date', N(n(d.total)), {v:total?+(d.total/total).toFixed(4):0, s:5}]),
       [B('Total'), NB(n(total))]];
     const byMode = [[H('Payment mode'), H('Amount ('+cur+')'), H('Share of trip')],
       ...modeTotals().map(([m,v]) => [m, N(n(v)), {v:total?+(v/total).toFixed(4):0, s:5}]),
@@ -1147,7 +1184,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
         offset.push([a, b2, N(n(owes)), N(n(off)), N(n(owes>back ? owes-back : 0))]); });
       offset.push([]); });
     if(offset.length===1) offset.push(['Nobody owes anyone']);
-    return [{name:'Summary', rows:summary},{name:'Expenses', rows:expenses},{name:'By category', rows:cats},{name:'By payment mode', rows:byMode},{name:'Who paid for what', rows:matrix},{name:'Payments per person', rows:perPerson},{name:'Offset details', rows:offset},{name:'Direct payments', rows:direct}];
+    return [{name:'Summary', rows:summary},{name:'Expenses', rows:expenses},{name:'By day', rows:byDay},{name:'By category', rows:cats},{name:'By payment mode', rows:byMode},{name:'Who paid for what', rows:matrix},{name:'Payments per person', rows:perPerson},{name:'Offset details', rows:offset},{name:'Direct payments', rows:direct}];
   }
   function exportXlsx(){
     if(!state.expenses.length){ note('Add an expense first.', 'exportMsg'); return; }
