@@ -260,6 +260,18 @@ html.noscroll,html.noscroll body{overflow:hidden}
 .sec .pick .chip[aria-pressed="true"]{background:var(--sc);border-color:var(--sc);color:var(--son)}
 .date-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;font-weight:700;font-size:14px}
 .date-row input{-webkit-appearance:none;appearance:none;flex:0 1 190px;min-width:0;min-height:44px;border:1.5px solid var(--line);border-radius:14px;padding:8px 12px;background:var(--card);color:var(--ink);font-size:16px}
+.cloud-card{padding:16px}
+.cloud-card form{display:grid;gap:10px}
+.cloud-card input{border:1.5px solid var(--line);border-radius:12px;padding:11px 14px;background:var(--paper);color:var(--ink);font-size:16px;width:100%;min-width:0;min-height:46px}
+.cloud-card form.cloud-add{grid-template-columns:minmax(0,1fr) auto;margin-top:10px}
+.cloud-row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:12px}
+.cloud-who{margin:0 0 6px;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.cloud-msg{font-size:14px;margin-top:12px;overflow-wrap:anywhere}
+.cloud-card .h3{margin:16px 0 4px}
+.members{list-style:none;margin:0;padding:0;font-size:15px}
+.members li{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
+.members li:first-child{border-top:0}
+.members span{min-width:0;overflow-wrap:anywhere}
 .rate-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px;font-weight:700;font-size:14px}
 .rate-row input{width:96px;min-width:0;min-height:44px;border:1.5px solid var(--line);border-radius:14px;padding:8px 12px;background:var(--card);color:var(--ink);font-size:16px;font-variant-numeric:tabular-nums}
 .rate-row .each{flex:1 0 100%;margin:0;font-weight:400}
@@ -304,9 +316,11 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <body>
 <div id="app" class="wrap"></div>
 <div id="sheet-root"></div>
+<script src="firebase-config.js"></script>
+<script src="sync.js"></script>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v3.3', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v4.0', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -356,7 +370,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
     return x;
   }
   let state = null;
-  try{ state = normalize(JSON.parse(localStorage.getItem(STORE_KEY) || 'null')); }catch(e){}
+  let savedLink = null;
+  try{ state = normalize(JSON.parse(localStorage.getItem(STORE_KEY) || 'null')); if(state && state.sync){ savedLink = state.sync; delete state.sync; } }catch(e){}
   if(!state) state = normalize(JSON.parse(JSON.stringify(DEFAULT_STATE)));
   let saveFailed = false;
   const DEFAULT_CATS = ['Food','Flights','Hotel','Transport','Activities','Shopping','Other'];
@@ -404,9 +419,26 @@ html.noscroll,html.noscroll body{overflow:hidden}
   const origTxt = e => fmtIn(Math.round(e.amount*100), e.cur);
   const toCents = v => Math.round(parseFloat(String(v).replace(/,/g,'')) * 100);
 
-  function persist(){
-    try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); saveFailed = false; }catch(e){ saveFailed = true; }
+  // The trip and its online link are stored together so they can never get out of step.
+  function saveLocal(){
+    const link = sync.data();
+    try{ localStorage.setItem(STORE_KEY, JSON.stringify(link ? {...state, sync:link} : state)); saveFailed = false; }catch(e){ saveFailed = true; }
   }
+  function persist(){ saveLocal(); sync.changed(); }
+  const newId = () => 'e'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+  // Redraws caused by other phones wait while someone is typing.
+  let redrawT = 0;
+  function redraw(){
+    clearTimeout(redrawT);
+    const a = document.activeElement;
+    if(a && app.contains(a) && a.matches('input,select')){ redrawT = setTimeout(redraw, 700); return; }
+    render();
+  }
+  function tidy(){ if(!curs().includes(state.view)) state.view = state.currency; }
+  const sync = window.TripSync ? window.TripSync({esc, newId, redraw, tidy, state:() => state, save:saveLocal, draw:() => render(),
+    replace:x => { state = normalize({...x, view:x.currency}); editingId = null; form = blankForm(); openRows.clear(); saveLocal(); render(); }})
+    : {start(){}, changed(){}, unlink(){}, act(){}, submit(){}, input(){}, restore(){}, status:() => '', html:() => '', linked:() => false, data:() => savedLink};
+  sync.restore(savedLink);
 
   // Split an expense in cents; leftover cents go to the first people in the list.
   function shares(exp){
@@ -556,7 +588,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const catRows = Object.entries(byCat).sort((a,b)=>b[1]-a[1]);
 
     const saveTxt = saveFailed ? '<span style="color:var(--neg)">Could not save on this phone. Tap Backup below.</span>'
-      : (state.people.length || state.expenses.length) ? '<span>Saved on this phone</span>' : '';
+      : (state.people.length || state.expenses.length) ? '<span>'+esc(sync.status() || 'Saved on this phone')+'</span>' : '';
 
     const P = {
       header: `      <header class="top">
@@ -696,12 +728,12 @@ html.noscroll,html.noscroll body{overflow:hidden}
           <button class="btn ghost small" data-act="clear">Start a new trip</button>
           <input type="file" id="restoreFile" accept=".json,application/json" hidden>
         </div>
-        <p class="note" id="footMsg" role="status">Everything is stored on this phone only. Tap Backup now and then to keep a copy.</p>
+        <p class="note" id="footMsg" role="status">${sync.linked() ? 'This trip is online and also kept on this phone.' : 'Everything is stored on this phone only.'} Tap Backup now and then to keep a copy.</p>
       </section>`;
     let body;
     if(tab==='people') body = tabTitle('Travellers', state.name) + P.people + pillRow + P.balance;
     else if(tab==='reports') body = tabTitle('Reports', state.name) + pillRow + P.days + P.cats + P.modes + P.overall + P.perperson;
-    else if(tab==='more') body = tabTitle('More', state.name) + P.currencies + P.export + dataSection;
+    else if(tab==='more') body = tabTitle('More', state.name) + sync.html() + P.currencies + P.export + dataSection;
     else body = P.header + P.hero + P.tiles + `<button class="add-big" data-act="add">${IC.plus}<span>Add expense</span></button>` + P.expenses;
     const tabBtn = (id, label, icon) => `<button class="tab" data-act="tab" data-t="${id}" aria-current="${tab===id?'page':'false'}"><span class="ti">${icon}</span><span>${label}</span></button>`;
     app.classList.toggle('wide', tab==='reports');
@@ -719,6 +751,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   app.addEventListener('input', e => {
     const t = e.target;
     if(t.name==='n' && t.closest('[data-form="rename"]')) renameDraft = t.value;
+    if(t.dataset.cf){ sync.input(t.dataset.cf, t.value); return; }
     if(t.dataset.rate){ const v = parseFloat(t.value); if(v>0){ state.rates[t.dataset.rate] = v; persist(); refreshKeepFocus(t); } }
     if(t.dataset.f==='name'){ state.name = t.value; persist(); document.title = t.value || 'Trip Split'; updateSaveBar(); }
   });
@@ -750,6 +783,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   }
   // Switching the main currency re-expresses every rate against the new one.
   function changeBase(nb){
+    if(sync.linked()){ render(); flash('curMsg', 'The main currency cannot be changed while the trip is online.'); return; }
     const k = rateOf(nb) || 0;
     if(!k){ // brand-new currency: needs a rate before it can be main
       state.rates[nb] = 1;
@@ -772,6 +806,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   app.addEventListener('submit', e => {
     e.preventDefault();
     const f = e.target.dataset.form;
+    if(f==='auth' || f==='member'){ sync.submit(f, e.target); return; }
     if(f==='rename'){
       const nn = e.target.n.value.trim(); renameDraft = e.target.n.value;
       if(!nn){ peopleMsg = 'Type a name.'; render(); focusRename(); return; }
@@ -809,10 +844,12 @@ html.noscroll,html.noscroll body{overflow:hidden}
     else if(act==='rename-cancel'){ renaming = null; peopleMsg = ''; render(); }
     else if(act==='row'){ openRows.has(p)?openRows.delete(p):openRows.add(p); render(); }
     else if(act==='clear'){
-      if(!confirm('Remove all travellers and expenses and start over?')) return;
+      if(!confirm(sync.linked() ? 'Start a new trip on this phone? The online trip stays as it is for everyone.' : 'Remove all travellers and expenses and start over?')) return;
+      sync.unlink();
       state = {name:'New trip', currency:state.currency, rates:state.rates, view:state.view, people:[], expenses:[]};
       editingId=null; form=blankForm(); openRows.clear(); persist(); render();
     }
+    else if(act.startsWith('c-')) sync.act(act, t);
     else if(act==='share') shareSummary();
     else if(act==='tab'){ if(tab===t.dataset.t){ window.scrollTo({top:0,behavior:'smooth'}); return; } tab = t.dataset.t; renaming = null; peopleMsg = ''; render(); window.scrollTo(0,0); }
     else if(act==='xlsx') exportXlsx();
@@ -977,7 +1014,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(!cat) return flashSheet('Name the new category, or pick one from the list.');
     let mode = form.mode==='__new' ? (form.modeNew||'').trim() : form.mode;
     if(form.mode==='__new' && !mode) return flashSheet('Name the new payment mode, or pick one from the list.');
-    if(!form.split.length) return flashSheet('Pick at least one person to share it.');
+    if(!state.people.includes(form.payer)) return flashSheet('Pick who paid.');
+    if(!splitNow().length) return flashSheet('Pick at least one person to share it.');
     cat = cats().find(c=>c.toLowerCase()===cat.toLowerCase()) || (cat.charAt(0).toUpperCase()+cat.slice(1));
     const rate = formRate(); if(!(rate>0)) return flashSheet('Type an exchange rate above zero, or leave it blank to use the trip rate.');
     const split = splitNow(); let given = null;
@@ -990,8 +1028,9 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const data = {date:isDate(form.date) ? form.date : '', cat, desc:form.desc.trim(), amount:amt/100, cur:form.cur, payer:form.payer, mode, split};
     if(form.cur!==state.currency && String(form.rate||'').trim()) data.rate = rate;
     if(given){ data.shares = given; state.lastShares = {...given}; }
-    if(editingId){ const x = state.expenses.find(z=>z.id===editingId); delete x.shares; delete x.rate; Object.assign(x, data); }
-    else state.expenses.push({id:'e'+Date.now().toString(36), ...data});
+    const old = editingId && state.expenses.find(z=>z.id===editingId);
+    if(old){ const x = old; delete x.shares; delete x.rate; Object.assign(x, data); }
+    else state.expenses.push({id:editingId || newId(), ...data});     // deleted on another phone while open here: keep this version
     state.lastCat = cat; state.lastCur = form.cur; state.lastPayer = form.payer; state.lastMode = mode;
     persist();
     if(editingId || !more){ closeSheet(true); return; }
@@ -1242,8 +1281,9 @@ html.noscroll,html.noscroll body{overflow:hidden}
     r.onload = () => {
       let x = null; try{ x = normalize(JSON.parse(r.result)); }catch(e){}
       if(!x){ note('That file is not a Trip Split backup.'); return; }
-      if(!confirm('Replace what is on this phone with "'+x.name+'" ('+x.expenses.length+' expenses)?')){ input.value=''; return; }
-      state = x; editingId = null; form = blankForm(); openRows.clear(); persist(); render(); note('Backup restored.');
+      delete x.sync;
+      if(!confirm('Replace what is on this phone with "'+x.name+'" ('+x.expenses.length+' expenses)?'+(sync.linked() ? ' This phone will stop syncing. The online trip is not changed.' : ''))){ input.value=''; return; }
+      sync.unlink(); state = x; editingId = null; form = blankForm(); openRows.clear(); persist(); render(); note('Backup restored.');
     };
     r.onerror = () => note('Could not read that file.');
     r.readAsText(f);
@@ -1251,6 +1291,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 
   document.title = state.name || 'Trip Split';
   render();
+  sync.start();
   if('serviceWorker' in navigator && location.protocol.indexOf('http')===0){
     navigator.serviceWorker.register('sw.js').catch(()=>{});
   }

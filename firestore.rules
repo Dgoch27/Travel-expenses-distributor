@@ -1,26 +1,28 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // One document per trip. Only signed-in, email-verified people listed in `members` can use it.
+    // Everyone must be signed in with a verified email.
+    function email() { return request.auth.token.email; }
+    function verified() { return request.auth != null && request.auth.token.email_verified == true; }
+
+    // One document per trip. Only the people listed in `members` can open it.
     match /trips/{tripId} {
-      allow create: if request.auth != null
-        && request.auth.token.email_verified == true
+      allow create: if verified()
         && request.resource.data.owner == request.auth.uid
-        && request.resource.data.members == [request.auth.token.email];
-
-      allow read: if request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email in resource.data.members;
-
-      // Members can edit the trip; only the owner can change who has access.
-      allow update: if request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email in resource.data.members
+        && request.resource.data.members == [email()];
+      allow read: if verified() && email() in resource.data.members;
+      // Members can edit the trip; only the owner can change who has access. Nobody can delete it from the app.
+      allow update: if verified() && email() in resource.data.members
         && request.resource.data.owner == resource.data.owner
         && (request.resource.data.members == resource.data.members
-            || resource.data.owner == request.auth.uid);
+            || (resource.data.owner == request.auth.uid && email() in request.resource.data.members));
 
-      allow delete: if request.auth != null && resource.data.owner == request.auth.uid;
+      match /expenses/{expenseId} {
+        function member() { return verified() && email() in get(/databases/$(database)/documents/trips/$(tripId)).data.members; }
+        allow read, delete: if member();
+        allow create, update: if member()
+          && request.resource.data.amount is number && request.resource.data.amount > 0;
+      }
     }
   }
 }
