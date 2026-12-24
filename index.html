@@ -291,7 +291,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <div id="sheet-root"></div>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v2.9', APP_DATE = '30 Sep 2026';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v3.0', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -305,6 +305,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     x.expenses.forEach(e => {
       if(!e.cat){ const k=(e.desc||'').trim().toLowerCase(); if(LEGACY[k]){ e.cat=LEGACY[k]; e.desc=''; } else e.cat='Other'; }
       if(!e.cur) e.cur = x.currency;
+      if(typeof e.mode!=='string') e.mode = '';     // payment mode is optional; older expenses have none
     });
     return x;
   }
@@ -314,6 +315,10 @@ html.noscroll,html.noscroll body{overflow:hidden}
   let saveFailed = false;
   const DEFAULT_CATS = ['Food','Flights','Hotel','Transport','Activities','Shopping','Other'];
   const cats = () => [...DEFAULT_CATS, ...new Set(state.expenses.map(e=>e.cat).filter(c=>c && !DEFAULT_CATS.includes(c)))];
+  const DEFAULT_MODES = ['Cash','GCash','GoTyme','EasyCard','Credit card'];
+  const modes = () => [...DEFAULT_MODES, ...new Set(state.expenses.map(e=>e.mode).filter(m=>m && !DEFAULT_MODES.includes(m)))];
+  // [mode, base cents] biggest first; expenses without a mode are grouped as "Not set"
+  const modeTotals = () => { const by = new Map(); state.expenses.forEach(e => { const m = e.mode || 'Not set'; by.set(m, (by.get(m)||0) + baseCents(e)); }); return [...by].sort((a,b)=>b[1]-a[1]); };
   const title = e => e.desc ? e.cat+': '+e.desc : e.cat;
   const ALL_CURS = ['PHP','TWD','USD','JPY','KRW','HKD','SGD','THB','VND','CNY','EUR','AUD','GBP'];
   const readOnly = false;
@@ -322,7 +327,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   let editingId = null, openRows = new Set(), peopleMsg = '';
   let form = blankForm();
 
-  function blankForm(){ return {cat: state.lastCat || 'Food', catNew:'', desc:'', amount:'', cur: (state.lastCur && (state.lastCur===state.currency || state.rates[state.lastCur])) ? state.lastCur : state.currency, payer: state.people.includes(state.lastPayer) ? state.lastPayer : (state.people[0] || ''), split:[...state.people]}; }
+  function blankForm(){ return {cat: state.lastCat || 'Food', catNew:'', desc:'', amount:'', cur: (state.lastCur && (state.lastCur===state.currency || state.rates[state.lastCur])) ? state.lastCur : state.currency, payer: state.people.includes(state.lastPayer) ? state.lastPayer : (state.people[0] || ''), mode: modes().includes(state.lastMode) ? state.lastMode : '', modeNew:'', split:[...state.people]}; }
   const app = document.getElementById('app');
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const curs = () => [state.currency, ...Object.keys(state.rates)];
@@ -522,7 +527,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
           const who = n===state.people.length ? 'everyone' : e.split.map(esc).join(', ');
           return `<li class="exp ecard ${e.id===editingId?'editing':''}" tabindex="0" data-act="edit" data-id="${e.id}">
             ${catIco(e.cat)}
-            <span class="etxt"><b class="what">${esc(e.desc||e.cat)}</b><span class="esub">${esc(e.cat)} &bull; Paid by ${esc(e.payer)} &bull; Split ${who}</span></span>
+            <span class="etxt"><b class="what">${esc(e.desc||e.cat)}</b><span class="esub">${esc(e.cat)} &bull; Paid by ${esc(e.payer)}${e.mode ? ' ('+esc(e.mode)+')' : ''} &bull; Split ${who}</span></span>
             <span class="eright"><b class="amt">${origTxt(e)}</b><span class="pill">${each} each</span></span>
           </li>`; }).join('')}</ul>`
         : `<div class="card empty" style="margin-top:14px">No expenses yet. Tap Add expense to enter the first one.</div>`}
@@ -532,6 +537,12 @@ html.noscroll,html.noscroll body{overflow:hidden}
       cats: `      ${catRows.length?`<section>
         <h2>Spending by category</h2>
         <div class="card">${catRows.map(([c,v])=>`<div class="catrow"><span>${esc(c)} <span class="pct">${total?Math.round(v/total*100):0}%</span></span><b>${fmt(v)}</b><div class="bar" aria-hidden="true"><i style="left:0;width:${total?v/total*100:0}%;background:var(--brand)"></i></div></div>`).join('')}</div>
+      </section>`:''}
+
+`,
+      modes: `      ${state.expenses.some(e=>e.mode)?`<section>
+        <h2>Spending by payment mode</h2>
+        <div class="card">${modeTotals().map(([m,v])=>`<div class="catrow"><span>${esc(m)} <span class="pct">${total?Math.round(v/total*100):0}%</span></span><b>${fmt(v)}</b><div class="bar" aria-hidden="true"><i style="left:0;width:${total?v/total*100:0}%;background:var(--brand)"></i></div></div>`).join('')}</div>
       </section>`:''}
 
 `,
@@ -577,7 +588,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 `,
       export: `      <section>
         <h2>Export</h2>
-        <p class="hint">The Excel file has sheets for the summary, expenses, categories, the overall table, payments per person, the offset details and the payments per expense. It opens in Excel, Numbers and Google Sheets.</p>
+        <p class="hint">The Excel file has sheets for the summary, expenses, categories, payment modes, the overall table, payments per person, the offset details and the payments per expense. It opens in Excel, Numbers and Google Sheets.</p>
         <div class="foot" style="margin-top:0">
           <button class="btn small" data-act="xlsx">Export to Excel</button>
           <button class="btn ghost small" data-act="tsv">Copy for Google Sheets</button>
@@ -607,7 +618,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       </section>`;
     let body;
     if(tab==='people') body = tabTitle('Travellers', state.name) + P.people + pillRow + P.balance;
-    else if(tab==='reports') body = tabTitle('Reports', state.name) + pillRow + P.cats + P.overall + P.perperson;
+    else if(tab==='reports') body = tabTitle('Reports', state.name) + pillRow + P.cats + P.modes + P.overall + P.perperson;
     else if(tab==='more') body = tabTitle('More', state.name) + P.currencies + P.export + dataSection;
     else body = P.header + P.hero + P.tiles + `<button class="add-big" data-act="add">${IC.plus}<span>Add expense</span></button>` + P.expenses;
     const tabBtn = (id, label, icon) => `<button class="tab" data-act="tab" data-t="${id}" aria-current="${tab===id?'page':'false'}"><span class="ti">${icon}</span><span>${label}</span></button>`;
@@ -750,7 +761,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     editingId = id || null;
     if(id){
       const x = state.expenses.find(z => z.id===id); if(!x) return;
-      form = {cat:x.cat, catNew:'', desc:x.desc||'', amount:String(x.amount), cur:x.cur, payer:x.payer, split:[...x.split]};
+      form = {cat:x.cat, catNew:'', desc:x.desc||'', amount:String(x.amount), cur:x.cur, payer:x.payer, mode:x.mode||'', modeNew:'', split:[...x.split]};
     } else form = blankForm();
     sheetOpen = true; sheetPeopleStep = !id && state.people.length===0; sheetMsg = ''; sheetOk = false; addedCount = 0;
     document.documentElement.classList.add('noscroll'); app.inert = true;
@@ -791,8 +802,13 @@ html.noscroll,html.noscroll body{overflow:hidden}
           <div class="sec-head"><span class="sec-num">2</span><span class="sec-title">Paid by</span><span class="sec-hint">pick one</span></div>
           <div class="pick">${state.people.map(p=>`<button type="button" class="chip" data-act="spayer" data-p="${esc(p)}" aria-pressed="${p===form.payer}">${esc(p)}</button>`).join('')}</div>
         </div>
+        <div class="sec s1">
+          <div class="sec-head"><span class="sec-num">3</span><span class="sec-title">Payment mode</span><span class="sec-hint">optional</span></div>
+          <div class="pick">${modes().map(m=>`<button type="button" class="chip" data-act="smode" data-m="${esc(m)}" aria-pressed="${m===form.mode}">${esc(m)}</button>`).join('')}<button type="button" class="chip" data-act="smode" data-m="__new" aria-pressed="${form.mode==='__new'}">+ New</button></div>
+          ${form.mode==='__new' ? `<input class="sh-in" data-ff="modeNew" value="${esc(form.modeNew)}" placeholder="Maya, debit card, LINE Pay" autocomplete="off" aria-label="New payment mode name">` : ''}
+        </div>
         <div class="sec s3">
-          <div class="sec-head"><span class="sec-num">3</span><span class="sec-title">Split among</span><span class="sec-links"><button type="button" class="linkbtn" data-act="all">Everyone</button> <button type="button" class="linkbtn" data-act="none">Clear</button></span></div>
+          <div class="sec-head"><span class="sec-num">4</span><span class="sec-title">Split among</span><span class="sec-links"><button type="button" class="linkbtn" data-act="all">Everyone</button> <button type="button" class="linkbtn" data-act="none">Clear</button></span></div>
           <div class="pick">${state.people.map(p=>`<button type="button" class="chip" data-act="toggle" data-p="${esc(p)}" aria-pressed="${form.split.includes(p)}">${esc(p)}</button>`).join('')}</div>
         </div>
         <div class="sheet-foot">
@@ -814,17 +830,20 @@ html.noscroll,html.noscroll body{overflow:hidden}
     let cat = form.cat==='__new' ? (form.catNew||'').trim() : form.cat;
     if(!(amt>0)) return flashSheet('Enter an amount above zero.');
     if(!cat) return flashSheet('Name the new category, or pick one from the list.');
+    let mode = form.mode==='__new' ? (form.modeNew||'').trim() : form.mode;
+    if(form.mode==='__new' && !mode) return flashSheet('Name the new payment mode, or pick one from the list.');
     if(!form.split.length) return flashSheet('Pick at least one person to share it.');
     cat = cats().find(c=>c.toLowerCase()===cat.toLowerCase()) || (cat.charAt(0).toUpperCase()+cat.slice(1));
-    const data = {cat, desc:form.desc.trim(), amount:amt/100, cur:form.cur, payer:form.payer, split:state.people.filter(p=>form.split.includes(p))};
+    if(mode) mode = modes().find(m=>m.toLowerCase()===mode.toLowerCase()) || (mode.charAt(0).toUpperCase()+mode.slice(1));
+    const data = {cat, desc:form.desc.trim(), amount:amt/100, cur:form.cur, payer:form.payer, mode, split:state.people.filter(p=>form.split.includes(p))};
     if(editingId) Object.assign(state.expenses.find(x=>x.id===editingId), data);
     else state.expenses.push({id:'e'+Date.now().toString(36), ...data});
-    state.lastCat = cat; state.lastCur = form.cur; state.lastPayer = form.payer;
+    state.lastCat = cat; state.lastCur = form.cur; state.lastPayer = form.payer; state.lastMode = mode;
     persist();
     if(editingId || !more){ closeSheet(true); return; }
     addedCount++;
     const shown = data.desc ? cat+': '+data.desc : cat;
-    form.cat = cat; form.catNew = ''; form.amount = ''; form.desc = '';     // payer, currency and split stay for the next one
+    form.cat = cat; form.catNew = ''; form.mode = mode; form.modeNew = ''; form.amount = ''; form.desc = '';     // payer, payment mode, currency and split stay for the next one
     sheetMsg = 'Saved '+shown+' ('+fmtIn(Math.round(amt), data.cur)+'). '+addedCount+' added so far.'; sheetOk = true;
     render(); renderSheet({focus:'[data-ff="amount"]'});
   }
@@ -855,6 +874,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(act==='sheet-close' || act==='sheet-scrim') closeSheet();
     else if(act==='scat'){ form.cat = t.dataset.c; if(form.cat!=='__new') state.lastCat = form.cat; renderSheet({focus: form.cat==='__new' ? '[data-ff="catNew"]' : null}); }
     else if(act==='spayer'){ form.payer = p; renderSheet(); }
+    else if(act==='smode'){ form.mode = form.mode===t.dataset.m ? '' : t.dataset.m; renderSheet({focus: form.mode==='__new' ? '[data-ff="modeNew"]' : null}); }
     else if(act==='toggle'){ form.split = form.split.includes(p) ? form.split.filter(x=>x!==p) : [...form.split,p]; renderSheet(); }
     else if(act==='all'){ form.split = [...state.people]; renderSheet(); }
     else if(act==='none'){ form.split = []; renderSheet(); }
@@ -1009,12 +1029,15 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const summary = [[H('Person'), H('Paid ('+cur+')'), H('Share of costs ('+cur+')'), H('Net ('+cur+', + gets back)')],
       ...people.map(p => [p, N(n(per[p].paid)), N(n(per[p].owe)), N(n(per[p].net))]),
       [B('Total'), NB(n(tot('paid'))), NB(n(tot('owe'))), NB(n(tot('net')))]];
-    const expenses = [[H('#'),H('Category'),H('Details'),H('Paid by'),H('Currency'),H('Amount'),H('Rate to '+cur),H('Amount ('+cur+')'),H('Split among'),H('Share each ('+cur+')')],
-      ...state.expenses.map((e,i) => [i+1, e.cat, e.desc||'', e.payer, e.cur, N(e.amount), {v:+(rateOf(e.cur)/rateOf(cur)).toFixed(6), s:6}, N(n(baseCents(e))), e.split.join(', '), N(n(Math.round(baseCents(e)/(e.split.length||1))))]),
-      [B('Total'),'','','','','','',NB(n(total))]];
+    const expenses = [[H('#'),H('Category'),H('Details'),H('Paid by'),H('Payment mode'),H('Currency'),H('Amount'),H('Rate to '+cur),H('Amount ('+cur+')'),H('Split among'),H('Share each ('+cur+')')],
+      ...state.expenses.map((e,i) => [i+1, e.cat, e.desc||'', e.payer, e.mode||'', e.cur, N(e.amount), {v:+(rateOf(e.cur)/rateOf(cur)).toFixed(6), s:6}, N(n(baseCents(e))), e.split.join(', '), N(n(Math.round(baseCents(e)/(e.split.length||1))))]),
+      [B('Total'),'','','','','','','',NB(n(total))]];
     const byCat = {}; state.expenses.forEach(e => { byCat[e.cat] = (byCat[e.cat]||0) + baseCents(e); });
     const cats = [[H('Category'), H('Amount ('+cur+')'), H('Share of trip')],
       ...Object.entries(byCat).sort((a,b)=>b[1]-a[1]).map(([c,v]) => [c, N(n(v)), {v:total?+(v/total).toFixed(4):0, s:5}]),
+      [B('Total'), NB(n(total))]];
+    const byMode = [[H('Payment mode'), H('Amount ('+cur+')'), H('Share of trip')],
+      ...modeTotals().map(([m,v]) => [m, N(n(v)), {v:total?+(v/total).toFixed(4):0, s:5}]),
       [B('Total'), NB(n(total))]];
     const matrix = [[H('Expense'), H('Paid by'), H('Amount paid ('+cur+')'), ...people.map(H)],
       ...rows.flatMap(r => [[r.label, r.payer, N(r.amount), ...r.paidCells.map(c=>N(n(c)))],
@@ -1039,7 +1062,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
         offset.push([a, b2, N(n(owes)), N(n(off)), N(n(owes>back ? owes-back : 0))]); });
       offset.push([]); });
     if(offset.length===1) offset.push(['Nobody owes anyone']);
-    return [{name:'Summary', rows:summary},{name:'Expenses', rows:expenses},{name:'By category', rows:cats},{name:'Who paid for what', rows:matrix},{name:'Payments per person', rows:perPerson},{name:'Offset details', rows:offset},{name:'Direct payments', rows:direct}];
+    return [{name:'Summary', rows:summary},{name:'Expenses', rows:expenses},{name:'By category', rows:cats},{name:'By payment mode', rows:byMode},{name:'Who paid for what', rows:matrix},{name:'Payments per person', rows:perPerson},{name:'Offset details', rows:offset},{name:'Direct payments', rows:direct}];
   }
   function exportXlsx(){
     if(!state.expenses.length){ note('Add an expense first.', 'exportMsg'); return; }
