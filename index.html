@@ -322,7 +322,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <script src="sync.js"></script>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v4.2', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v4.3', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -604,6 +604,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
         ${r.offsets.length ? `<div class="pp-off"><b>Offset</b>${r.offsets.map(o => offsetText(p,o)).join('')}</div>` : ''}
       </div>`; }).join('')}</div>`;
   }
+  const saveTxt = () => saveFailed ? '<span style="color:var(--neg)">Could not save on this phone. Tap Backup below.</span>'
+    : (state.people.length || state.expenses.length) ? '<span>'+esc(sync.status() || 'Saved on this phone')+'</span>' : '';
   function render(){
     const {per} = compute();
     const total = state.expenses.reduce((s,e)=>s+baseCents(e),0);
@@ -613,15 +615,12 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const byCat = {}; state.expenses.forEach(e => { byCat[e.cat] = (byCat[e.cat]||0) + baseCents(e); });
     const catRows = Object.entries(byCat).sort((a,b)=>b[1]-a[1]);
 
-    const saveTxt = saveFailed ? '<span style="color:var(--neg)">Could not save on this phone. Tap Backup below.</span>'
-      : (state.people.length || state.expenses.length) ? '<span>'+esc(sync.status() || 'Saved on this phone')+'</span>' : '';
-
     const P = {
       header: `      <header class="top">
         <div class="ver">Trip Split ${APP_VERSION} <span>${APP_DATE}</span></div>
         <input class="trip-name" data-f="name" value="${esc(state.name)}" aria-label="Trip name" ${readOnly?'readonly':''}>
         <div class="sub">${state.people.length} travellers &bull; ${state.expenses.length} expenses</div>
-        <div class="savebar" aria-live="polite">${saveTxt}</div>
+        <div class="savebar" aria-live="polite">${saveTxt()}</div>
       </header>
 
 `,
@@ -778,12 +777,13 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const t = e.target;
     if(t.name==='n' && t.closest('[data-form="rename"]')) renameDraft = t.value;
     if(t.dataset.cf){ sync.input(t.dataset.cf, t.value); return; }
-    if(t.dataset.rate){ const v = parseFloat(t.value); if(v>0){ state.rates[t.dataset.rate] = v; persist(); refreshKeepFocus(t); } }
+    if(t.dataset.rate){ const v = parseRate(t.value); if(v>0){ state.rates[t.dataset.rate] = v; saveLocal(); } }     // sent to the other phones when done typing
     if(t.dataset.f==='name'){ state.name = t.value; persist(); document.title = t.value || 'Trip Split'; updateSaveBar(); }
   });
   app.addEventListener('change', e => {
     const t = e.target;
     if(t.id==='restoreFile'){ restore(t); return; }
+    if(t.dataset.rate){ if(!(parseRate(t.value)>0)) t.value = state.rates[t.dataset.rate]; persist(); clearTimeout(redrawT); redrawT = setTimeout(redraw, 300); return; }
     if(t.dataset.f==='currency') changeBase(t.value);
     if(t.dataset.f==='addcur' && t.value){ state.rates[t.value] = 1; persist(); render(); const n = app.querySelector(`[data-rate="${t.value}"]`); if(n){ n.focus(); n.select(); } }
   });
@@ -803,10 +803,6 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(form.cur!==state.currency && formRate()>0) t += ' (≈ '+fmtIn(Math.round(amt*formRate()/n), state.currency)+')';
     return t;
   }
-  function refreshKeepFocus(el){
-    const sel = el.dataset.rate ? `[data-rate="${el.dataset.rate}"]` : null, pos = el.selectionStart;
-    render(); if(sel){ const n = app.querySelector(sel); if(n){ n.focus(); try{ n.setSelectionRange(pos,pos); }catch(e){} } }
-  }
   // Switching the main currency re-expresses every rate against the new one.
   function changeBase(nb){
     if(sync.linked()){ render(); flash('curMsg', 'The main currency cannot be changed while the trip is online.'); return; }
@@ -822,12 +818,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
     state.currency = nb; state.rates = rates; if(!curs().includes(state.view)) state.view = nb;
     persist(); render();
   }
-  function updateSaveBar(){
-    // Re-render only the save bar so the title input keeps focus while typing.
-    const bar = app.querySelector('.savebar'); if(!bar) return;
-    const keep = document.activeElement;
-    render(); if(keep && keep.dataset && keep.dataset.f==='name'){ const n = app.querySelector('.trip-name'); n.focus(); n.setSelectionRange(n.value.length,n.value.length); }
-  }
+  // Never redraw the field being typed in: that moves the cursor.
+  function updateSaveBar(){ const bar = app.querySelector('.savebar'); if(bar) bar.innerHTML = saveTxt(); }
 
   app.addEventListener('submit', e => {
     e.preventDefault();

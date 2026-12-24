@@ -1,5 +1,5 @@
 // Keeps the app working without internet (for example abroad without roaming).
-const CACHE = 'tripsplit2-17';
+const CACHE = 'tripsplit2-18';
 const ASSETS = ['./', './index.html', './apple-touch-icon.png', './firebase-config.js', './sync.js',
   './lib/firebase-app-compat.js', './lib/firebase-auth-compat.js', './lib/firebase-firestore-compat.js'];
 self.addEventListener('install', e => {
