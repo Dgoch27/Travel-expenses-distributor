@@ -322,7 +322,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <script src="sync.js"></script>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v4.1', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v4.2', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -354,20 +354,45 @@ html.noscroll,html.noscroll body{overflow:hidden}
   const isDate = d => { if(!/^\d{4}-\d\d-\d\d$/.test(d||'')) return false; const t = new Date(d+'T00:00:00Z'); return !isNaN(t) && t.toISOString().slice(0,10)===d; };
   const today = () => { const d = new Date(), z = n => String(n).padStart(2,'0'); return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate()); };
   const dayTxt = d => d ? new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}) : 'No date';
+  // Everything read from a backup, this phone's storage or the online trip passes through here before it reaches the screen.
+  const isCur = c => typeof c==='string' && /^[A-Z]{3}$/.test(c);
+  const isId = id => typeof id==='string' && /^[A-Za-z0-9-]{1,60}$/.test(id);
+  const posNum = v => { const n = typeof v==='number' || typeof v==='string' ? +v : NaN; return n>0 && isFinite(n) ? n : 0; };
+  const txt = v => typeof v==='string' || typeof v==='number' ? String(v) : '';
+  const names = l => [...new Set((Array.isArray(l) ? l : []).map(txt).filter(Boolean))];
+  // Letters and digits only. Starts with the time, so sorting by id keeps the order they were added.
+  const newId = () => 'e'+Date.now().toString(36)+[...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2,'0')).join('');
+  function cleanRates(x){
+    const out = {};
+    if(x && typeof x==='object') Object.keys(x).forEach(k => { const v = posNum(x[k]); if(isCur(k) && v) out[k] = v; });
+    return out;
+  }
   function normalize(x){
     if(!x || !Array.isArray(x.people) || !Array.isArray(x.expenses)) return null;
-    if(!x.name) x.name = 'Trip expenses';
-    if(!x.currency) x.currency = 'PHP';
-    if(!x.rates || typeof x.rates!=='object') x.rates = {};
-    if(!x.view || (x.view!==x.currency && !x.rates[x.view])) x.view = x.currency;
+    x.name = txt(x.name) || 'Trip expenses';
+    if(!isCur(x.currency)) x.currency = 'PHP';
+    x.rates = cleanRates(x.rates);
+    if(x.view!==x.currency && !(isCur(x.view) && x.rates[x.view])) x.view = x.currency;
+    x.people = names(x.people);
+    ['lastCat','lastCur','lastPayer','lastMode'].forEach(k => { if(k in x && typeof x[k]!=='string') delete x[k]; });
+    if(x.lastShares){ const o = {}; if(typeof x.lastShares==='object') Object.keys(x.lastShares).forEach(k => o[k] = txt(x.lastShares[k])); x.lastShares = o; }
     delete x.settleMode;
+    const seen = new Set();
+    x.expenses = x.expenses.filter(e => e && typeof e==='object' && posNum(e.amount) && (!e.cur || isCur(e.cur)) && Array.isArray(e.split));
     x.expenses.forEach(e => {
-      if(!e.cat){ const k=(e.desc||'').trim().toLowerCase(); if(LEGACY[k]){ e.cat=LEGACY[k]; e.desc=''; } else e.cat='Other'; }
+      if(!isId(e.id) || seen.has(e.id)) e.id = newId();
+      seen.add(e.id);
+      e.amount = posNum(e.amount); e.cat = txt(e.cat); e.desc = txt(e.desc); e.payer = txt(e.payer); e.split = names(e.split);
+      if(!e.cat){ const k=e.desc.trim().toLowerCase(); if(LEGACY[k]){ e.cat=LEGACY[k]; e.desc=''; } else e.cat='Other'; }
       if(!e.cur) e.cur = x.currency;
-      if(e.shares && (typeof e.shares!=='object' || !fractions(e.split, e.shares).ok)) delete e.shares;
+      if(e.shares){
+        const o = {}; if(typeof e.shares==='object') e.split.forEach(p => { const v = txt(e.shares[p]); if(v) o[p] = v; });
+        if(Object.keys(o).length && fractions(e.split, o).ok) e.shares = o; else delete e.shares;
+      } else delete e.shares;
       if(e.rate!==undefined && !(typeof e.rate==='number' && e.rate>0 && isFinite(e.rate))) delete e.rate;
       if(!isDate(e.date)) e.date = '';     // dates are optional; older expenses have none
       if(typeof e.mode!=='string') e.mode = '';     // payment mode is optional; older expenses have none
+      [e.payer, ...e.split].forEach(p => { if(p && !x.people.includes(p)) x.people.push(p); });
     });
     return x;
   }
@@ -409,7 +434,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   // money in a given currency (cents of that currency)
   const fmtIn = (cents, cur) => {
     try{ return new Intl.NumberFormat('en-PH',{style:'currency',currency:cur}).format(cents/100); }
-    catch(e){ return cur+' '+(cents/100).toFixed(2); }
+    catch(e){ return String(cur).replace(/[^A-Za-z]/g,'')+' '+(cents/100).toFixed(2); }
   };
   // base-currency cents shown in the chosen report currency
   const fmt = baseCents => { const v = state.view && rateOf(state.view) ? state.view : state.currency; return fmtIn(Math.round(baseCents / rateOf(v)), v); };
@@ -427,7 +452,6 @@ html.noscroll,html.noscroll body{overflow:hidden}
     try{ localStorage.setItem(STORE_KEY, JSON.stringify(link ? {...state, sync:link} : state)); saveFailed = false; }catch(e){ saveFailed = true; }
   }
   function persist(){ saveLocal(); sync.changed(); }
-  const newId = () => 'e'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
   // Redraws caused by other phones wait while someone is typing.
   let redrawT = 0;
   function redraw(){
@@ -437,7 +461,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     render();
   }
   function tidy(){ if(!curs().includes(state.view)) state.view = state.currency; }
-  const sync = window.TripSync ? window.TripSync({esc, newId, redraw, tidy, state:() => state, save:saveLocal, draw:() => render(),
+  const sync = window.TripSync ? window.TripSync({esc, newId, isCur, cleanRates, redraw, tidy, state:() => state, save:saveLocal, draw:() => render(),
     replace:x => { state = normalize({...x, view:x.currency}); editingId = null; form = blankForm(); openRows.clear(); saveLocal(); render(); }})
     : {start(){}, changed(){}, unlink(){}, act(){}, submit(){}, input(){}, restore(){}, status:() => '', html:() => '', linked:() => false, data:() => savedLink};
   sync.restore(savedLink);
@@ -603,7 +627,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 `,
       hero: `      <div class="hero">
         <div class="hero-top"><span class="cap">Total spent</span>
-          ${curs().length>1 ? `<div class="cpills" role="group" aria-label="Show amounts in">${curs().map(c=>`<button class="cpill" data-act="view" data-c="${c}" aria-pressed="${c===viewCode()}">${c}</button>`).join('')}</div>` : `<span class="cap">${viewCode()}</span>`}
+          ${curs().length>1 ? `<div class="cpills" role="group" aria-label="Show amounts in">${curs().map(c=>`<button class="cpill" data-act="view" data-c="${esc(c)}" aria-pressed="${c===viewCode()}">${esc(c)}</button>`).join('')}</div>` : `<span class="cap">${viewCode()}</span>`}
         </div>
         <div class="hero-amt">${fmt(total)}</div>
         <div class="segbar" aria-hidden="true">${catRows.map(([c,v],i)=>`<i style="flex:${v} 1 0;background:${SEG_COLORS[i%SEG_COLORS.length]}"></i>`).join('')}</div>
@@ -635,7 +659,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
         ${state.expenses.length ? `${dayGroups().map(g=>`${g.head ? `<h3 class="day-head">${dayTxt(g.date)}<span>${fmt(g.total)}</span></h3>` : ''}<ul class="ecards">${g.items.map(e=>{
           const n = e.split.length, each = fmt(Math.round(baseCents(e)/n));
           const who = e.shares ? esc(unevenTxt(e)) : n===state.people.length ? 'everyone' : e.split.map(esc).join(', ');
-          return `<li class="exp ecard ${e.id===editingId?'editing':''}" tabindex="0" data-act="edit" data-id="${e.id}">
+          return `<li class="exp ecard ${e.id===editingId?'editing':''}" tabindex="0" data-act="edit" data-id="${esc(e.id)}">
             ${catIco(e.cat)}
             <span class="etxt"><b class="what">${esc(e.desc||e.cat)}</b><span class="esub">${esc(e.cat)} &bull; Paid by ${esc(e.payer)}${e.mode ? ' ('+esc(e.mode)+')' : ''}${ownRates(e.cur).includes(e) ? ' &bull; Rate '+rateTxt(e.rate) : ''} &bull; Split ${who}</span></span>
             <span class="eright"><b class="amt">${origTxt(e)}</b><span class="pill">${e.shares ? 'By share' : each+' each'}</span></span>
@@ -667,10 +691,10 @@ html.noscroll,html.noscroll body{overflow:hidden}
         <p class="hint">These are the starting rates for new expenses. Update one after each visit to the money changer: expenses already saved with their own rate stay as they are.</p>
         <div class="card cur-card">
           <label class="cur-row"><span>Main currency</span>
-            <select data-f="currency" ${readOnly?'disabled':''}>${ALL_CURS.map(c=>`<option ${c===state.currency?'selected':''}>${c}</option>`).join('')}</select></label>
+            <select data-f="currency" ${readOnly?'disabled':''}>${ALL_CURS.map(c=>`<option ${c===state.currency?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
           ${Object.keys(state.rates).map(c=>`<div class="cur-row"><span>1 ${c} =</span>
-            <span class="rate-in"><input inputmode="decimal" data-rate="${c}" value="${state.rates[c]}" aria-label="${c} to ${state.currency} rate" ${readOnly?'readonly':''}> ${state.currency}</span>
-            ${readOnly?'':`<button class="x" data-act="rm-cur" data-c="${c}" aria-label="Remove ${c}">×</button>`}${ownRates(c).length ? `<span class="own-rate">${ownRates(c).length} ${c} expense${ownRates(c).length>1?'s use':' uses'} a different rate. <button type="button" class="linkbtn" data-act="rate-all" data-c="${c}">Use ${rateTxt(state.rates[c])} for all</button></span>` : ''}</div>`).join('')}
+            <span class="rate-in"><input inputmode="decimal" data-rate="${esc(c)}" value="${state.rates[c]}" aria-label="${c} to ${state.currency} rate" ${readOnly?'readonly':''}> ${state.currency}</span>
+            ${readOnly?'':`<button class="x" data-act="rm-cur" data-c="${esc(c)}" aria-label="Remove ${c}">×</button>`}${ownRates(c).length ? `<span class="own-rate">${ownRates(c).length} ${c} expense${ownRates(c).length>1?'s use':' uses'} a different rate. <button type="button" class="linkbtn" data-act="rate-all" data-c="${esc(c)}">Use ${rateTxt(state.rates[c])} for all</button></span>` : ''}</div>`).join('')}
           ${readOnly?'':`<div class="cur-row"><select data-f="addcur" aria-label="Add a currency"><option value="">Add a currency…</option>${ALL_CURS.filter(c=>!curs().includes(c)).map(c=>`<option>${c}</option>`).join('')}</select></div>`}
           <div class="msg" id="curMsg" role="status"></div>
         </div>
@@ -721,7 +745,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
         ${perPersonHtml()}
       </section>`;
     const tabTitle = (t, sub) => `<header class="top"><div class="ver">Trip Split ${APP_VERSION} <span>${APP_DATE}</span></div><h1 class="tab-title">${t}</h1><div class="sub">${esc(sub)}</div></header>`;
-    const pillRow = curs().length>1 ? `<div class="pillrow"><div class="cpills light" role="group" aria-label="Show amounts in">${curs().map(c=>`<button class="cpill" data-act="view" data-c="${c}" aria-pressed="${c===viewCode()}">${c}</button>`).join('')}</div></div>` : '';
+    const pillRow = curs().length>1 ? `<div class="pillrow"><div class="cpills light" role="group" aria-label="Show amounts in">${curs().map(c=>`<button class="cpill" data-act="view" data-c="${esc(c)}" aria-pressed="${c===viewCode()}">${esc(c)}</button>`).join('')}</div></div>` : '';
     const dataSection = `<section>
         <h2>Trip data</h2>
         <div class="foot" style="margin-top:12px">
@@ -925,7 +949,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     } else {
       inner = `<form class="sheet-form" data-form="sexpense">
         <div class="amt-big">
-          <select class="cur-sel" data-ff="cur" aria-label="Currency">${curs().map(c=>`<option ${c===form.cur?'selected':''}>${c}</option>`).join('')}</select>
+          <select class="cur-sel" data-ff="cur" aria-label="Currency">${curs().map(c=>`<option ${c===form.cur?'selected':''}>${esc(c)}</option>`).join('')}</select>
           <input class="amount-big" data-ff="amount" value="${esc(form.amount)}" inputmode="decimal" placeholder="0.00" autocomplete="off" enterkeyhint="done" aria-label="Amount">
         </div>
         <div class="each" id="eachText">${eachText()}</div>
@@ -1138,6 +1162,11 @@ html.noscroll,html.noscroll body{overflow:hidden}
   }
 
   // ---- Google Sheets: tab-separated text pastes straight into a sheet
+  // A name or note starting with = + - @ would become a live formula in Sheets; a leading ' keeps it as text.
+  function cell(x){
+    const t = String(x).replace(/[\t\r\n]+/g,' ');
+    return /^\s*[=+@-]/.test(t) && !/^-?[\d.,]+%?$/.test(t) ? "'"+t : t;
+  }
   async function copyForSheets(){
     if(!state.expenses.length){ note('Add an expense first.', 'exportMsg'); return; }
     const d = tableData(), cur = viewCode(), f = c => toNum(c).toFixed(2);
@@ -1146,7 +1175,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     lines.push(['', 'Paid','','', ...d.people.map(p=>f(d.per[p].paid))]);
     lines.push(['', 'Share of costs','','', ...d.people.map(p=>f(d.per[p].owe))]);
     lines.push(['', 'Net','','', ...d.people.map(p=>f(d.per[p].net))]);
-    const text = lines.map(r => r.map(x => String(x).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n');
+    const text = lines.map(r => r.map(cell).join('\t')).join('\n');
     note(await copyText(text) ? 'Copied. In Google Sheets, tap a cell and paste.' : 'Could not copy. Use Export to Excel instead.', 'exportMsg');
   }
 
@@ -1279,12 +1308,15 @@ html.noscroll,html.noscroll body{overflow:hidden}
 
   function restore(input){
     const f = input.files && input.files[0]; if(!f) return;
+    if(f.size > 5e6){ note('That file is too big to be a Trip Split backup.'); input.value = ''; return; }
     const r = new FileReader();
     r.onload = () => {
-      let x = null; try{ x = normalize(JSON.parse(r.result)); }catch(e){}
+      let x = null, bad = 0;
+      try{ const raw = JSON.parse(r.result), n = raw.expenses.length; x = normalize(raw); bad = x ? n - x.expenses.length : 0; }catch(e){ x = null; }
+      if(x && (x.people.length > 200 || x.expenses.length > 5000)){ note('That backup has too many travellers or expenses.'); input.value = ''; return; }
       if(!x){ note('That file is not a Trip Split backup.'); return; }
       delete x.sync;
-      if(!confirm('Replace what is on this phone with "'+x.name+'" ('+x.expenses.length+' expenses)?'+(sync.linked() ? ' This phone will stop syncing. The online trip is not changed.' : ''))){ input.value=''; return; }
+      if(!confirm('Replace what is on this phone with "'+x.name+'" ('+x.expenses.length+' expenses)?'+(bad ? ' '+bad+' damaged expense'+(bad>1?'s':'')+' in the file will be left out.' : '')+(sync.linked() ? ' This phone will stop syncing. The online trip is not changed.' : ''))){ input.value=''; return; }
       sync.unlink(); state = x; editingId = null; form = blankForm(); openRows.clear(); persist(); render(); note('Backup restored.');
     };
     r.onerror = () => note('Could not read that file.');

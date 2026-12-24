@@ -23,6 +23,9 @@ window.TripSync = function(host){
   }
   const valid = e => e.amount>0 && isFinite(e.amount) && /^[A-Z]{3}$/.test(e.cur) && e.payer && e.split.length;
   const goodId = id => /^[A-Za-z0-9-]{1,60}$/.test(id);
+  // The online trip can be edited by any member, so its values are checked like a backup file.
+  const cleanMeta = d => ({name:typeof d.name==='string' && d.name ? d.name : 'Trip', currency:host.isCur(d.currency) ? d.currency : 'PHP',
+    rates:sorted(host.cleanRates(d.rates)), people:[...new Set((Array.isArray(d.people)?d.people:[]).filter(p => typeof p==='string' && p))]});
   const metaOf = x => ({name:String(x.name||'Trip'), currency:String(x.currency), rates:sorted(x.rates), people:(x.people||[]).map(String)});
   const localExp = () => { const m = {}; S().expenses.forEach(e => m[e.id] = JSON.stringify(pack(e))); return m; };
 
@@ -124,9 +127,8 @@ window.TripSync = function(host){
     const lost = e => { msg = e.code==='permission-denied' ? 'This account can no longer open the online trip. Ask the owner to add '+user.email+'. Your copy on this phone is safe.' : 'Sync stopped: '+why(e); stop(); host.redraw(); };
     unsubs = [trip.onSnapshot(opt, s => {
       if(s.metadata.fromCache || !s.exists) return;                  // only trust what the server says
-      const d = s.data(); members = d.members||[]; owner = d.owner||'';
-      const rates = {}; Object.keys(d.rates||{}).forEach(k => { if(/^[A-Z]{3}$/.test(k) && d.rates[k]>0) rates[k] = +d.rates[k]; });
-      srvMeta = {pending:s.metadata.hasPendingWrites, v:metaOf({...d, rates})}; mergeSoon();
+      const d = s.data(); members = (Array.isArray(d.members)?d.members:[]).map(String); owner = d.owner||'';
+      srvMeta = {pending:s.metadata.hasPendingWrites, v:cleanMeta(d)}; mergeSoon();
     }, lost), trip.collection('expenses').onSnapshot(opt, s => {
       if(s.metadata.fromCache) return;
       const docs = {}, pending = new Set();
@@ -205,7 +207,7 @@ window.TripSync = function(host){
     if(link && dirty().n && !confirm('Some changes on this phone have not been sent yet and will be lost. Continue?')) return;
     run(async () => {
       const ref = db.collection('trips').doc(id), [t, x] = await Promise.all([ref.get({source:'server'}), ref.collection('expenses').get({source:'server'})]);
-      const meta = metaOf(t.data()), exp = {}, list = [];
+      const meta = cleanMeta(t.data()), exp = {}, list = [];
       x.docs.forEach(d => { const e = pack(d.data()); if(goodId(d.id) && valid(e)){ exp[d.id] = JSON.stringify(e); list.push({id:d.id, ...e}); } });
       stop(); link = {id, shadow:{meta, exp}};
       host.replace({...JSON.parse(JSON.stringify(meta)), expenses:list}); listen();
