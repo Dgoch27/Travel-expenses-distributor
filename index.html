@@ -264,6 +264,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
 .cloud-card form{display:grid;gap:10px}
 .cloud-card input{border:1.5px solid var(--line);border-radius:12px;padding:11px 14px;background:var(--paper);color:var(--ink);font-size:16px;width:100%;min-width:0;min-height:46px}
 .cloud-card form.cloud-add{grid-template-columns:minmax(0,1fr) auto;margin-top:10px}
+.cloud-google{width:100%;min-height:48px}
+.cloud-or{margin:12px 0;text-align:center;font-size:13px;color:var(--muted)}
 .cloud-row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:12px}
 .cloud-who{margin:0 0 6px;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
 .cloud-msg{font-size:14px;margin-top:12px;overflow-wrap:anywhere}
@@ -320,7 +322,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <script src="sync.js"></script>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v4.0', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v4.1', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};

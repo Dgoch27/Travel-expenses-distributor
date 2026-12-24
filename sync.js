@@ -140,7 +140,10 @@ window.TripSync = function(host){
     'auth/invalid-credential':'Wrong email or password.', 'auth/wrong-password':'Wrong email or password.', 'auth/user-not-found':'Wrong email or password.',
     'auth/email-already-in-use':'That email already has an account. Sign in instead.', 'auth/weak-password':'Use a password of at least 6 characters.',
     'auth/invalid-email':'That email address does not look right.', 'auth/too-many-requests':'Too many tries. Wait a few minutes and try again.',
-    'auth/network-request-failed':'No internet connection.', 'auth/operation-not-allowed':'Email sign-in is not turned on in Firebase yet.',
+    'auth/network-request-failed':'No internet connection.', 'auth/operation-not-allowed':'This way of signing in is not turned on in Firebase yet.',
+    'auth/popup-closed-by-user':'The Google window was closed before finishing. Try again.', 'auth/cancelled-popup-request':'Try again.',
+    'auth/popup-blocked':'The Google window was blocked. Allow pop-ups for this site, or use email and password.',
+    'auth/unauthorized-domain':'This website is not on the allowed list in Firebase yet (Authentication, Settings, Authorized domains).',
     'permission-denied':'this account does not have access.', 'unavailable':'No internet connection.'
   })[e && e.code] || (e && e.message) || 'something went wrong.';
   function onUser(u){
@@ -182,6 +185,12 @@ window.TripSync = function(host){
       field.pass = '';
     });
   };
+  // Google has already verified the address, so no email is needed. Also rescues an account stuck on "verify your email".
+  const google = () => run(async () => {
+    const g = new fb.auth.GoogleAuthProvider(); g.setCustomParameters({prompt:'select_account'});
+    await auth.signInWithPopup(g);
+    field.pass = ''; onUser(auth.currentUser);
+  });
   const upload = () => run(async () => {
     const st = S(), seen = new Set();
     st.expenses.forEach((e,i) => { if(!goodId(String(e.id)) || seen.has(e.id)) e.id = host.newId()+i; seen.add(e.id); });
@@ -210,6 +219,7 @@ window.TripSync = function(host){
   function act(a, t){
     if(a==='c-mode'){ mode = mode==='signin' ? 'signup' : 'signin'; msg = ''; host.draw(); }
     else if(a==='c-reset'){ const m = field.email.trim(); if(!m){ msg = 'Type your email first.'; host.draw(); return; } run(async () => { await auth.sendPasswordResetEmail(m); msg = 'Password reset email sent to '+m+'.'; }); }
+    else if(a==='c-google') google();
     else if(a==='c-signout') run(() => auth.signOut());
     else if(a==='c-resend') run(async () => { await user.sendEmailVerification(); msg = 'Email sent again. Check your spam folder too.'; });
     else if(a==='c-verified') run(async () => { await auth.currentUser.reload(); await auth.currentUser.getIdToken(true); if(auth.currentUser.emailVerified) onUser(auth.currentUser); else msg = 'Not verified yet. Open the link in the email first.'; });
@@ -240,20 +250,22 @@ window.TripSync = function(host){
   function html(){
     if(!on) return '';
     const note = msg ? `<div class="cloud-msg" role="status">${esc(msg)}</div>` : '', dis = busy ? 'disabled' : '';
+    const gbtn = `<button type="button" class="btn cloud-google" data-act="c-google" ${dis}>Continue with Google</button>`;
     let b;
     if(phase==='loading') b = '<p class="hint">Connecting…</p>';
     else if(phase==='failed') b = '<p class="hint">Online sync could not start. Open the app again when you have internet. Your trip is saved on this phone.</p>';
     else if(!user){
       const up = mode==='signup';
       b = `<p class="hint">Sign in so everyone on the trip sees the same expenses. Each person uses their own email.</p>
-        <div class="card cloud-card"><form data-form="auth">
+        <div class="card cloud-card">${gbtn}<p class="cloud-or">or use a password</p><form data-form="auth">
           <input type="email" data-cf="email" value="${esc(field.email)}" placeholder="Email" autocomplete="email" autocapitalize="off" aria-label="Email">
           <input type="password" data-cf="pass" value="${esc(field.pass)}" placeholder="${up?'Choose a password':'Password'}" autocomplete="${up?'new-password':'current-password'}" aria-label="Password">
-          <button class="btn" ${dis}>${up?'Create account':'Sign in'}</button></form>
+          <button class="btn ghost" ${dis}>${up?'Create account':'Sign in'}</button></form>
         <div class="cloud-row"><button class="linkbtn" data-act="c-mode">${up?'I already have an account':'Create an account'}</button>${up?'':'<button class="linkbtn" data-act="c-reset">Forgot password</button>'}</div>${note}</div>`;
     } else if(!user.emailVerified){
-      b = `<div class="card cloud-card"><p class="cloud-who">Open the link we emailed to <b>${esc(user.email)}</b>, then tap the button below.</p>
-        <div class="cloud-row"><button class="btn small" data-act="c-verified" ${dis}>I verified my email</button><button class="btn ghost small" data-act="c-resend" ${dis}>Send again</button><button class="btn ghost small" data-act="c-signout">Sign out</button></div>${note}</div>`;
+      b = `<div class="card cloud-card"><p class="cloud-who">Open the link we emailed to <b>${esc(user.email)}</b>, then tap "I verified my email". No email? Use Google instead, with the same address.</p>
+        ${gbtn}
+        <div class="cloud-row"><button class="btn ghost small" data-act="c-verified" ${dis}>I verified my email</button><button class="btn ghost small" data-act="c-resend" ${dis}>Send again</button><button class="btn ghost small" data-act="c-signout">Sign out</button></div>${note}</div>`;
     } else {
       const own = owner===user.uid, others = trips.filter(t => !link || t.id!==link.id);
       b = `<div class="card cloud-card"><p class="cloud-who">Signed in as <b>${esc(user.email)}</b></p>`;
