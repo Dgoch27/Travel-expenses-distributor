@@ -929,17 +929,31 @@ html.noscroll,html.noscroll body{overflow:hidden}
   // ---- uneven split editor
   const splitNow = () => state.people.filter(p => form.split.includes(p));
   function activePerson(){ const l = splitNow(); return l.includes(form.active) ? form.active : l[l.length-1]; }
+  const typedShare = p => String(form.shares[p]||'').trim();
+  // One box is always automatic: when all are filled, the last one (never the one being typed in) goes back to "the rest".
+  function freeOne(keep){
+    const l = splitNow(); if(!l.length || l.some(p => !typedShare(p))) return;
+    const last = [...l].reverse().find(p => p!==keep) || (l.length===1 ? l[0] : ''); if(last) delete form.shares[last];
+  }
+  // What an automatic box shows: 1/6 typed for one person leaves 5/6, otherwise a percent.
+  function autoTxt(p){
+    const l = splitNow(), typed = l.filter(typedShare), r = fractions(l, form.shares);
+    if(typedShare(p) || !r.ok) return 'the rest';
+    const m = l.length===2 && typed.length===1 && typedShare(typed[0]).match(/^(\d*\.?\d+)\/(\d*\.?\d+)$/);
+    return m && m[2].length<5 ? +(m[2]-m[1]).toFixed(4)+'/'+m[2] : pctTxt(r.f[p]);
+  }
   function shareOut(p){
     const r = fractions(splitNow(), form.shares), amt = toCents(form.amount);
     if(!r.ok) return '';
     const cents = amt>0 ? shares({amount:amt/100, cur:state.currency, split:splitNow(), shares:form.shares})[p] : 0;
-    return pctTxt(r.f[p]) + (amt>0 ? ' = '+fmtIn(cents, form.cur) : '');
+    return pctTxt(r.f[p]) + (amt>0 ? ' = '+fmtIn(cents, form.cur) : '') + (typedShare(p) ? '' : ' (auto)');
   }
   function unevenHtml(){
     const l = splitNow(); if(!l.length) return '';
+    freeOne(activePerson());
     const a = activePerson(), r = fractions(l, form.shares);
-    return `<div class="uneven">${l.map(p=>`<label class="un-row${p===a?' on':''}"><b>${esc(p)}</b><span class="un-out" data-out="${esc(p)}">${shareOut(p)}</span><input data-sh="${esc(p)}" value="${esc(form.shares[p]||'')}" placeholder="the rest" autocomplete="off" autocapitalize="off" enterkeyhint="done" aria-label="Share for ${esc(p)}"></label>`).join('')}
-      <div class="un-fill" id="unFill">Tap to fill ${esc(a)}, or type any share such as 1/7 or 25%:</div>
+    return `<div class="uneven">${l.map(p=>`<label class="un-row${p===a?' on':''}"><b>${esc(p)}</b><span class="un-out" data-out="${esc(p)}">${shareOut(p)}</span><input data-sh="${esc(p)}" value="${esc(form.shares[p]||'')}" placeholder="${esc(autoTxt(p))}" autocomplete="off" autocapitalize="off" enterkeyhint="done" aria-label="Share for ${esc(p)}"></label>`).join('')}
+      <div class="un-fill" id="unFill">Tap to fill ${esc(a)}, or type any share such as 1/7 or 25%. The rest is automatic:</div>
       <div class="pick">${['1/2','1/3','1/4','1/5','1/5.5','1/6'].map(v=>`<button type="button" class="chip" data-act="sfill" data-v="${v}" aria-pressed="${form.shares[a]===v}">${v}</button>`).join('')}</div>
       <div class="msg" id="unMsg" role="status">${r.ok ? '' : esc(r.err)}</div></div>`;
   }
@@ -949,9 +963,10 @@ html.noscroll,html.noscroll body{overflow:hidden}
     sheetRoot.querySelectorAll('[data-out]').forEach(el => el.textContent = shareOut(el.dataset.out));
     sheetRoot.querySelectorAll('.un-row').forEach(el => el.classList.toggle('on', el.querySelector('input').dataset.sh===a));
     sheetRoot.querySelectorAll('[data-act="sfill"]').forEach(el => el.setAttribute('aria-pressed', form.shares[a]===el.dataset.v));
+    sheetRoot.querySelectorAll('[data-sh]').forEach(el => { el.placeholder = autoTxt(el.dataset.sh); if(!typedShare(el.dataset.sh) && el!==document.activeElement) el.value = ''; });
     const m = sheetRoot.querySelector('#unMsg'), h = sheetRoot.querySelector('#unFill');
     if(m) m.textContent = r.ok ? '' : r.err;
-    if(h) h.textContent = 'Tap to fill '+a+', or type any share such as 1/7 or 25%:';
+    if(h) h.textContent = 'Tap to fill '+a+', or type any share such as 1/7 or 25%. The rest is automatic:';
   }
   sheetRoot.addEventListener('focusin', e => { if(e.target.dataset.sh!==undefined){ form.active = e.target.dataset.sh; refreshShares(); } });
   function flashSheet(text, ok){ sheetMsg = text; sheetOk = !!ok; const el = sheetRoot.querySelector('#formMsg'); if(el){ el.textContent = text; el.classList.toggle('ok', !!ok); } }
@@ -988,7 +1003,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   }
   sheetRoot.addEventListener('input', e => {
     const t = e.target;
-    if(t.dataset.sh!==undefined){ form.shares[t.dataset.sh] = t.value; refreshShares(); return; }
+    if(t.dataset.sh!==undefined){ form.shares[t.dataset.sh] = t.value; freeOne(t.dataset.sh); refreshShares(); return; }
     if(!t.dataset.ff) return;
     form[t.dataset.ff] = t.value;
     if(t.dataset.ff==='rate' || t.dataset.ff==='amount'){ const rl = sheetRoot.querySelector('#rateText'); if(rl) rl.textContent = rateLine(); }
