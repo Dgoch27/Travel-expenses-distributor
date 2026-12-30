@@ -220,7 +220,7 @@ label.f .amt-row input{flex:1 1 auto;width:auto;min-width:0}
 .add-big svg{width:20px;height:20px}
 html.noscroll,html.noscroll body{overflow:hidden}
 .scrim{position:fixed;inset:0;background:rgba(7,18,29,.5);z-index:40}
-.sheet{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:min(100%,640px);max-height:92vh;max-height:92dvh;display:flex;flex-direction:column;background:var(--card);border-radius:28px 28px 0 0;z-index:41;box-shadow:0 -12px 40px rgba(0,0,0,.25)}
+.sheet{position:fixed;left:50%;bottom:var(--kb,0px);transform:translateX(-50%);width:min(100%,640px);max-height:92vh;max-height:var(--sheet-max,92dvh);display:flex;flex-direction:column;background:var(--card);border-radius:28px 28px 0 0;z-index:41;box-shadow:0 -12px 40px rgba(0,0,0,.25)}
 .sheet::before{content:"";flex:none;width:40px;height:4px;border-radius:2px;background:var(--line);margin:8px auto 0}
 .sheet-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 20px 0}
 .sheet-head h2{margin:0}
@@ -338,7 +338,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <script src="sync.js"></script>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v5.0', APP_DATE = '30 Dec 2026';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v5.1', APP_DATE = '30 Dec 2026';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {extras:[], name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -982,6 +982,22 @@ html.noscroll,html.noscroll body{overflow:hidden}
   // ---- quick-add sheet: amount first, remembers payer / category / currency
   const sheetRoot = document.getElementById('sheet-root');
   let cs = null, sheetOpen = false, sheetPeopleStep = false, sheetMsg = '', sheetOk = false, addedCount = 0;
+  // The on-screen keyboard covers the page instead of shrinking it, so lift the sheet above it and fit it to what is left.
+  const vv = window.visualViewport;
+  function fitSheet(){
+    const kb = vv.scale>1.05 ? 0 : Math.round(window.innerHeight - vv.height - vv.offsetTop), up = kb>80, st = sheetRoot.style;
+    if(up){ st.setProperty('--kb', kb+'px'); st.setProperty('--sheet-max', Math.round(vv.height-12)+'px'); } else { st.removeProperty('--kb'); st.removeProperty('--sheet-max'); }
+    const a = document.activeElement;
+    if(up && sheetOpen && a && sheetRoot.contains(a) && a.matches('input')) a.scrollIntoView({block:'nearest'});
+  }
+  if(vv){ vv.addEventListener('resize', fitSheet); vv.addEventListener('scroll', fitSheet); }
+  // Scrolling down from the amount means it is done: put the keyboard away.
+  let touchY = null;
+  sheetRoot.addEventListener('touchstart', e => { touchY = e.touches[0].clientY; }, {passive:true});
+  sheetRoot.addEventListener('touchmove', e => {
+    const a = document.activeElement;
+    if(touchY!==null && touchY-e.touches[0].clientY>24 && a && a.classList.contains('amount-big')){ touchY = null; a.blur(); }
+  }, {passive:true});
   const sheetDirty = () => !cs && !editingId && (toCents(form.amount) > 0 || form.desc.trim() !== '');
   function focusIn(sel){ const el = sheetRoot.querySelector(sel); if(el){ el.focus(); } }
   function openSheet(id){
