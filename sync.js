@@ -14,20 +14,33 @@ window.TripSync = function(host){
 
   // ---- comparing versions
   const sorted = o => { const r = {}; Object.keys(o||{}).sort().forEach(k => r[k] = o[k]); return r; };
+  // Cards and the money loaded on them share the expenses collection. Their split is empty, so versions before 5.0 skip them.
   function pack(e){
+    if(e.kind==='card') return {kind:'card', name:String(e.name||''), mode:String(e.mode||''), payer:String(e.payer||''), cur:String(e.cur||''), amount:1, split:[]};
+    if(e.kind==='load'){
+      const l = {kind:'load', acct:String(e.acct||''), amount:+e.amount, cur:String(e.cur||''), payer:String(e.payer||''), date:String(e.date||''), split:[]};
+      if(e.rate) l.rate = +e.rate;
+      return l;
+    }
     const r = {cat:String(e.cat||'Other'), desc:String(e.desc||''), amount:+e.amount, cur:String(e.cur||''), payer:String(e.payer||''),
       split:(Array.isArray(e.split)?e.split:[]).map(String), date:String(e.date||''), mode:String(e.mode||'')};
     if(e.rate) r.rate = +e.rate;
     if(e.shares) r.shares = sorted(e.shares);
+    if(e.acct) r.acct = String(e.acct);
+    if(e.orders) r.orders = sorted(e.orders);
+    if(e.rest==='prop') r.rest = 'prop';
     return r;
   }
-  const valid = e => e.amount>0 && isFinite(e.amount) && /^[A-Z]{3}$/.test(e.cur) && e.payer && e.split.length;
+  const valid = e => e.amount>0 && isFinite(e.amount) && /^[A-Z]{3}$/.test(e.cur) && e.payer && (e.kind==='card' ? e.name : e.kind==='load' ? e.acct : e.split.length);
+  const items = st => [...st.expenses, ...(st.extras||[])];
+  const byId = (a,b) => a.id<b.id ? -1 : a.id>b.id ? 1 : 0;
+  const parts = l => ({expenses:l.filter(e => !e.kind).sort(byId), extras:l.filter(e => e.kind).sort(byId)});
   const goodId = id => /^[A-Za-z0-9-]{1,60}$/.test(id);
   // The online trip can be edited by any member, so its values are checked like a backup file.
   const cleanMeta = d => ({name:typeof d.name==='string' && d.name ? d.name : 'Trip', currency:host.isCur(d.currency) ? d.currency : 'PHP',
     rates:sorted(host.cleanRates(d.rates)), people:[...new Set((Array.isArray(d.people)?d.people:[]).filter(p => typeof p==='string' && p))]});
   const metaOf = x => ({name:String(x.name||'Trip'), currency:String(x.currency), rates:sorted(x.rates), people:(x.people||[]).map(String)});
-  const localExp = () => { const m = {}; S().expenses.forEach(e => m[e.id] = JSON.stringify(pack(e))); return m; };
+  const localExp = () => { const m = {}; items(S()).forEach(e => m[e.id] = JSON.stringify(pack(e))); return m; };
 
   function dirty(){
     if(!link) return {n:0};
@@ -107,15 +120,15 @@ window.TripSync = function(host){
       if(l[id]===sh.exp[id] && l[id]!==r){ if(r===undefined) drop.add(id); else take[id] = r; }
       if(r===undefined) delete sh.exp[id]; else sh.exp[id] = r;
     });
-    st.expenses = st.expenses.filter(e => !drop.has(e.id)).map(e => { if(!(e.id in take)) return e; const x = {id:e.id, ...JSON.parse(take[e.id])}; delete take[e.id]; return x; });
-    Object.keys(take).forEach(id => st.expenses.push({id, ...JSON.parse(take[id])}));
-    st.expenses.sort((a,b) => a.id<b.id ? -1 : a.id>b.id ? 1 : 0);
+    const all = items(st).filter(e => !drop.has(e.id)).map(e => { if(!(e.id in take)) return e; const x = {id:e.id, ...JSON.parse(take[e.id])}; delete take[e.id]; return x; });
+    Object.keys(take).forEach(id => all.push({id, ...JSON.parse(take[id])}));
+    Object.assign(st, parts(all));
     host.tidy(); host.save(); host.redraw(); flush();
     // Someone removed or renamed a person while another phone was offline: bring the name back so the totals still balance.
     clearTimeout(orphanT);
     orphanT = setTimeout(() => {
       if(!live()) return;
-      const s = S(), miss = [...new Set(s.expenses.flatMap(e => [e.payer, ...e.split]))].filter(p => !s.people.includes(p));
+      const s = S(), miss = [...new Set(items(s).flatMap(e => [e.payer, ...e.split]))].filter(p => !s.people.includes(p));
       if(miss.length){ s.people.push(...miss); host.save(); flush(); host.redraw(); }
     }, 3000);
   }
@@ -210,7 +223,7 @@ window.TripSync = function(host){
       const meta = cleanMeta(t.data()), exp = {}, list = [];
       x.docs.forEach(d => { const e = pack(d.data()); if(goodId(d.id) && valid(e)){ exp[d.id] = JSON.stringify(e); list.push({id:d.id, ...e}); } });
       stop(); link = {id, shadow:{meta, exp}};
-      host.replace({...JSON.parse(JSON.stringify(meta)), expenses:list}); listen();
+      host.replace({...JSON.parse(JSON.stringify(meta)), ...parts(list)}); listen();
     }, 'Could not open the trip: ');
   };
   const setMembers = (fn, email, okMsg) => run(async () => {

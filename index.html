@@ -280,6 +280,22 @@ html.noscroll,html.noscroll body{overflow:hidden}
 .own-rate{flex:1 0 100%;font-size:13px;color:var(--muted)}
 .day-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:18px 2px 8px;font-size:14px;font-weight:700}
 .day-head span{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.or-in{grid-column:2;grid-row:1/3;display:flex;gap:6px}
+.un-row.ord{grid-template-columns:minmax(0,1fr) 172px}
+.un-row .or-in input{flex:1;grid-column:auto;grid-row:auto}
+.or-in button{border:1.5px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;width:44px;min-height:44px;font-size:20px;font-weight:700;cursor:pointer}
+.card-bal{font-size:34px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:2px 0}
+.hist{list-style:none;margin:8px 0 0;padding:0}
+.hist li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:15px}
+.hist li:first-child{border-top:0}
+.hist span{min-width:0;overflow-wrap:anywhere}
+.hist small{display:block;color:var(--muted);font-size:13px}
+.hist b{white-space:nowrap;font-variant-numeric:tabular-nums}
+.wallets{margin-top:12px;padding:4px 16px}
+.wallets li{cursor:pointer;min-height:48px}
+.wallets .wn{white-space:normal}
+.wallets .wo{color:var(--muted);font-size:14px;margin-left:4px}
+.hist .x{border:0;background:transparent;color:var(--muted);font-size:20px;cursor:pointer;min-width:36px;min-height:36px}
 .uneven{display:grid;gap:8px;margin-top:10px}
 .un-row{display:grid;grid-template-columns:minmax(0,1fr) 104px;gap:2px 10px;align-items:center;background:var(--card);border-radius:14px;padding:8px 10px 8px 14px}
 .un-row b{overflow-wrap:anywhere}
@@ -322,9 +338,9 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <script src="sync.js"></script>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v4.3', APP_DATE = '24 Dec 2026';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v5.0', APP_DATE = '30 Dec 2026';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
-  const DEFAULT_STATE = {name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
+  const DEFAULT_STATE = {extras:[], name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
   // Uneven splits: a share is typed as 1/6, 1/5.5, 25 or 25%. People left blank divide the rest equally.
   function parseShare(t){
@@ -349,7 +365,29 @@ html.noscroll,html.noscroll body{overflow:hidden}
     return {ok:true, f};
   }
   const pctTxt = v => +(v*100).toFixed(2)+'%';
-  const unevenTxt = e => { const f = fractions(e.split, e.shares).f; return e.split.map(p => p+' '+pctTxt(f[p])).join(', '); };
+  // What one person ordered: 180, or several items such as 180+60.
+  function parseOrder(t){
+    const v = String(t==null?'':t).replace(/[\s,]/g,'').replace(/\++$/,'');
+    if(!v) return 0;
+    return /^\d*\.?\d+(\+\d*\.?\d+)*$/.test(v) ? v.split('+').reduce((a,x) => a+Math.round(+x*100), 0) : NaN;
+  }
+  // Orders in cents plus whatever is left of the bill (service charge, shared dishes), adding up exactly to the total.
+  function orderCalc(l, orders, total, rest){
+    const own = {}; let sum = 0;
+    for(const p of l){ const v = parseOrder(orders[p]); if(isNaN(v)) return {err:'Type '+p+'\'s order as numbers, like 180 or 180+60.', sum:0}; own[p] = v; sum += v; }
+    if(!sum) return {err:'Type what each person ordered.', sum};
+    if(!(total>0)) total = sum;
+    const left = total-sum;
+    if(left<0) return {err:'The orders add up to more than the amount above.', sum, over:-left};
+    const raw = l.map(p => ({p, v:left*(rest==='prop' ? own[p]/sum : 1/l.length)})), out = {}; let c = left;
+    raw.forEach(x => { x.f = Math.floor(x.v+1e-6); out[x.p] = own[x.p]+x.f; c -= x.f; });
+    raw.sort((a,b) => (b.v-b.f)-(a.v-a.f));
+    for(let i=0; c>0; i++, c--) out[raw[i%raw.length].p]++;
+    return {out, sum, left, total};
+  }
+  const unevenTxt = e => {
+    if(e.orders){ const f = fractions(e.split, e.shares).f; return e.split.map(p => p+' '+fmtIn(Math.round(e.amount*100*(f[p]||0)), e.cur)).join(', '); }
+    const f = fractions(e.split, e.shares).f; return e.split.map(p => p+' '+pctTxt(f[p])).join(', '); };
   // Dates are plain YYYY-MM-DD in the phone's own time zone.
   const isDate = d => { if(!/^\d{4}-\d\d-\d\d$/.test(d||'')) return false; const t = new Date(d+'T00:00:00Z'); return !isNaN(t) && t.toISOString().slice(0,10)===d; };
   const today = () => { const d = new Date(), z = n => String(n).padStart(2,'0'); return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate()); };
@@ -377,7 +415,15 @@ html.noscroll,html.noscroll body{overflow:hidden}
     ['lastCat','lastCur','lastPayer','lastMode'].forEach(k => { if(k in x && typeof x[k]!=='string') delete x[k]; });
     if(x.lastShares){ const o = {}; if(typeof x.lastShares==='object') Object.keys(x.lastShares).forEach(k => o[k] = txt(x.lastShares[k])); x.lastShares = o; }
     delete x.settleMode;
-    const seen = new Set();
+    const seen = new Set(), okRef = v => isId(v) ? v : '';
+    // Cards and wallets, and the money loaded on them.
+    x.extras = (Array.isArray(x.extras) ? x.extras : []).map(e => {
+      if(!e || typeof e!=='object' || !isId(e.id) || seen.has(e.id) || !isCur(e.cur) || !txt(e.payer)) return null;
+      const o = e.kind==='card' && txt(e.name) ? {id:e.id, kind:'card', name:txt(e.name), mode:txt(e.mode), payer:txt(e.payer), cur:e.cur}
+        : e.kind==='load' && isId(e.acct) && posNum(e.amount) ? {id:e.id, kind:'load', acct:e.acct, amount:posNum(e.amount), cur:e.cur, payer:txt(e.payer), date:isDate(e.date) ? e.date : '', ...(posNum(e.rate) ? {rate:posNum(e.rate)} : {})} : null;
+      if(o){ seen.add(o.id); if(!x.people.includes(o.payer)) x.people.push(o.payer); }
+      return o;
+    }).filter(Boolean);
     x.expenses = x.expenses.filter(e => e && typeof e==='object' && posNum(e.amount) && (!e.cur || isCur(e.cur)) && Array.isArray(e.split));
     x.expenses.forEach(e => {
       if(!isId(e.id) || seen.has(e.id)) e.id = newId();
@@ -389,6 +435,12 @@ html.noscroll,html.noscroll body{overflow:hidden}
         const o = {}; if(typeof e.shares==='object') e.split.forEach(p => { const v = txt(e.shares[p]); if(v) o[p] = v; });
         if(Object.keys(o).length && fractions(e.split, o).ok) e.shares = o; else delete e.shares;
       } else delete e.shares;
+      if(e.acct!==undefined && !okRef(e.acct)) delete e.acct;
+      if(e.orders){
+        const o = {}; if(typeof e.orders==='object') e.split.forEach(p => { const v = txt(e.orders[p]); if(parseOrder(v)>0) o[p] = v; });
+        if(e.shares && Object.keys(o).length) e.orders = o; else delete e.orders;
+      } else delete e.orders;
+      if(e.rest!=='prop' || !e.orders) delete e.rest;
       if(e.rate!==undefined && !(typeof e.rate==='number' && e.rate>0 && isFinite(e.rate))) delete e.rate;
       if(!isDate(e.date)) e.date = '';     // dates are optional; older expenses have none
       if(typeof e.mode!=='string') e.mode = '';     // payment mode is optional; older expenses have none
@@ -425,7 +477,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   let editingId = null, openRows = new Set(), peopleMsg = '';
   let form = blankForm();
 
-  function blankForm(){ const f = {date: today(), cat: state.lastCat || 'Food', catNew:'', desc:'', amount:'', cur: (state.lastCur && (state.lastCur===state.currency || state.rates[state.lastCur])) ? state.lastCur : state.currency, payer: state.people.includes(state.lastPayer) ? state.lastPayer : (state.people[0] || ''), uneven:false, shares:{}, active:'', mode: modes().includes(state.lastMode) ? state.lastMode : '', modeNew:'', split:[...state.people]}; f.rate = tripRateTxt(f.cur); return f; }
+  function blankForm(){ const f = {date: today(), cat: state.lastCat || 'Food', catNew:'', desc:'', amount:'', cur: (state.lastCur && (state.lastCur===state.currency || state.rates[state.lastCur])) ? state.lastCur : state.currency, payer: state.people.includes(state.lastPayer) ? state.lastPayer : (state.people[0] || ''), uneven:false, shares:{}, active:'', mode: modes().includes(state.lastMode) ? state.lastMode : '', modeNew:'', acct:'', order:false, orders:{}, rest:'', split:[...state.people]}; f.rate = tripRateTxt(f.cur); return f; }
   function tripRateTxt(c){ return c===state.currency || !state.rates[c] ? '' : String(+(+state.rates[c]).toPrecision(6)); }
   const app = document.getElementById('app');
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -441,7 +493,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   // An expense can keep its own rate (main currency per 1 unit); without one it follows the trip rate.
   const rateFor = e => e.cur===state.currency ? 1 : (e.rate || rateOf(e.cur));
   const rateTxt = v => String(+(+v).toPrecision(6));
-  const ownRates = c => c===state.currency ? [] : state.expenses.filter(e => e.cur===c && e.rate && rateTxt(e.rate)!==rateTxt(rateOf(c)));
+  const ownRates = c => c===state.currency ? [] : [...state.expenses, ...lent()].filter(e => e.cur===c && e.rate && rateTxt(e.rate)!==rateTxt(rateOf(c)));
   const baseCents = e => Math.round(e.amount * rateFor(e) * 100);
   const origTxt = e => fmtIn(Math.round(e.amount*100), e.cur);
   const toCents = v => Math.round(parseFloat(String(v).replace(/,/g,'')) * 100);
@@ -466,6 +518,18 @@ html.noscroll,html.noscroll body{overflow:hidden}
     : {start(){}, changed(){}, unlink(){}, act(){}, submit(){}, input(){}, restore(){}, status:() => '', html:() => '', linked:() => false, data:() => savedLink};
   sync.restore(savedLink);
 
+  // ---- cards and wallets. Loading one is not spending: only what is paid with it counts as an expense.
+  const cards = () => state.extras.filter(x => x.kind==='card');
+  const cardOf = e => e.acct ? cards().find(c => c.id===e.acct) : undefined;
+  const loadsOf = c => state.extras.filter(x => x.kind==='load' && x.acct===c.id && x.cur===c.cur);
+  const spentOn = c => state.expenses.filter(e => e.acct===c.id && e.cur===c.cur);
+  const sumCents = l => l.reduce((a,x) => a+Math.round(x.amount*100), 0);
+  const cardBal = c => sumCents(loadsOf(c)) - sumCents(spentOn(c));
+  const cardSort = l => [...l].sort((a,b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
+  // The money on a card is its owner's. When someone else loads it, the owner owes them that amount.
+  const lent = () => cards().flatMap(c => loadsOf(c).filter(l => l.payer!==c.payer).map(l => ({src:l, id:l.id, date:l.date, cat:'Loaded', desc:c.name+' for '+c.payer, amount:l.amount, cur:l.cur, rate:l.rate, payer:l.payer, split:[c.payer], mode:''})));
+  const settleItems = () => [...state.expenses, ...lent()];
+
   // Split an expense in cents; leftover cents go to the first people in the list.
   function shares(exp){
     const total = baseCents(exp), n = exp.split.length, out = {};
@@ -487,7 +551,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   function compute(){
     const per = {};
     state.people.forEach(p => per[p] = {paid:0, owe:0, lines:[]});
-    state.expenses.forEach(e => {
+    settleItems().forEach(e => {
       const cents = baseCents(e), sh = shares(e), tag = e.cur!==state.view ? ' ('+origTxt(e)+')' : '';
       if(per[e.payer]){ per[e.payer].paid += cents; per[e.payer].lines.push({label:'Paid for '+title(e)+tag, v:cents}); }
       Object.entries(sh).forEach(([p,v]) => { if(per[p]){ per[p].owe += v; per[p].lines.push({label:title(e)+' share ('+(e.shares ? pctTxt(fractions(e.split, e.shares).f[p]) : '1 of '+e.split.length)+')', v:-v}); } });
@@ -534,7 +598,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   function tableData(){
     const {per} = compute();
     const people = state.people;
-    const rows = [...state.expenses].sort(byDate).map(e => {
+    const rows = settleItems().sort(byDate).map(e => {
       const sh = shares(e), cents = baseCents(e);
       return {label:title(e), date:e.date, sub:(e.date ? dayTxt(e.date)+'. ' : '')+'Paid by '+e.payer+', '+origTxt(e), orig:origTxt(e), cur:e.cur, payer:e.payer, amount:toNum(cents), paid:cents, shares:sh, n:e.split.length, uneven:e.shares ? unevenTxt(e) : '',
               paidCells: people.map(p => p===e.payer ? cents : 0), shareCells: people.map(p => sh[p]||0)};
@@ -564,7 +628,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 
   // Direct payments: each person pays the payer their share of that expense. Nothing is netted off.
   function directPayments(){
-    return state.expenses.map(e => {
+    return settleItems().map(e => {
       const sh = shares(e);
       return {title:title(e), payer:e.payer, orig:origTxt(e),
         items: state.people.filter(p => p!==e.payer && (sh[p]||0)>0).map(p => ({from:p, to:e.payer, c:sh[p]}))};
@@ -594,7 +658,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     return [...all.filter(d => d.date).reverse(), ...none];
   }
   function perPersonHtml(){
-    if(!state.expenses.length || !state.people.length) return '<div class="card empty">Nothing to settle yet.</div>';
+    if(!settleItems().length || !state.people.length) return '<div class="card empty">Nothing to settle yet.</div>';
     const d = paymentsByPerson().out;
     return `<div class="ppl">${state.people.map(p => {
       const r = d[p], pays = byAmount(r.pay), gets = byAmount(r.get);
@@ -660,13 +724,18 @@ html.noscroll,html.noscroll body{overflow:hidden}
           const who = e.shares ? esc(unevenTxt(e)) : n===state.people.length ? 'everyone' : e.split.map(esc).join(', ');
           return `<li class="exp ecard ${e.id===editingId?'editing':''}" tabindex="0" data-act="edit" data-id="${esc(e.id)}">
             ${catIco(e.cat)}
-            <span class="etxt"><b class="what">${esc(e.desc||e.cat)}</b><span class="esub">${esc(e.cat)} &bull; Paid by ${esc(e.payer)}${e.mode ? ' ('+esc(e.mode)+')' : ''}${ownRates(e.cur).includes(e) ? ' &bull; Rate '+rateTxt(e.rate) : ''} &bull; Split ${who}</span></span>
-            <span class="eright"><b class="amt">${origTxt(e)}</b><span class="pill">${e.shares ? 'By share' : each+' each'}</span></span>
+            <span class="etxt"><b class="what">${esc(e.desc||e.cat)}</b><span class="esub">${esc(e.cat)} &bull; Paid by ${esc(e.payer)}${cardOf(e) ? ' ('+esc(cardOf(e).name)+')' : e.mode ? ' ('+esc(e.mode)+')' : ''}${ownRates(e.cur).includes(e) ? ' &bull; Rate '+rateTxt(e.rate) : ''} &bull; Split ${who}</span></span>
+            <span class="eright"><b class="amt">${origTxt(e)}</b><span class="pill">${e.orders ? 'By order' : e.shares ? 'By share' : each+' each'}</span></span>
           </li>`; }).join('')}</ul>`).join('')}`
         : `<div class="card empty" style="margin-top:14px">No expenses yet. Tap Add expense to enter the first one.</div>`}
       </section>
 
 `,
+      cards: !state.people.length ? '' : `<section>
+        <h2>Cards &amp; wallets</h2>
+        ${cards().length ? `<p class="hint">Money left on each card. Tap one to load it or see where it went.</p><ul class="hist card wallets">${cardSort(cards()).map(c=>{ const b = cardBal(c); return `<li tabindex="0" role="button" data-act="card" data-id="${esc(c.id)}"><span><b class="wn">${esc(c.name)}</b> <span class="wo">${esc(c.payer)}</span></span><b class="${b<0?'neg':''}">${fmtIn(b, c.cur)}</b></li>`; }).join('')}</ul>` : '<p class="hint">Track the money loaded on each EasyCard or wallet, and what is left on it.</p>'}
+        <div class="foot" style="margin-top:12px"><button class="btn ghost small" data-act="newcard">Add cards</button></div>
+      </section>`,
       cats: `      ${catRows.length?`<section>
         <h2>Spending by category</h2>
         <div class="card">${catRows.map(([c,v])=>`<div class="catrow"><span>${esc(c)} <span class="pct">${total?Math.round(v/total*100):0}%</span></span><b>${fmt(v)}</b><div class="bar" aria-hidden="true"><i style="left:0;width:${total?v/total*100:0}%;background:var(--brand)"></i></div></div>`).join('')}</div>
@@ -720,7 +789,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 `,
       overall: `      <section>
         <h2>Overall table</h2>
-        <p class="hint">Everyone's payments and shares in ${viewCode()}. Share is what each person owes for the trip. Net is paid minus share: green gets money back, red owes. This summary is rounded to whole amounts; the table below and the exports keep centavos.</p>
+        <p class="hint">Everyone's payments and shares in ${viewCode()}. Share is what each person owes for the trip. Net is paid minus share: green gets money back, red owes. This summary is rounded to whole amounts; the table below and the exports keep centavos.${lent().length ? ' Loading someone else\'s card counts as paid by the loader and owed by the card\'s owner, so these totals can be higher than the total spent.' : ''}</p>
         ${overallHtml()}
       </section>
 
@@ -759,7 +828,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(tab==='people') body = tabTitle('Travellers', state.name) + P.people + pillRow + P.balance;
     else if(tab==='reports') body = tabTitle('Reports', state.name) + pillRow + P.days + P.cats + P.modes + P.overall + P.perperson;
     else if(tab==='more') body = tabTitle('More', state.name) + sync.html() + P.currencies + P.export + dataSection;
-    else body = P.header + P.hero + P.tiles + `<button class="add-big" data-act="add">${IC.plus}<span>Add expense</span></button>` + P.expenses;
+    else body = P.header + P.hero + P.tiles + `<button class="add-big" data-act="add">${IC.plus}<span>Add expense</span></button>` + P.cards + P.expenses;
     const tabBtn = (id, label, icon) => `<button class="tab" data-act="tab" data-t="${id}" aria-current="${tab===id?'page':'false'}"><span class="ti">${icon}</span><span>${label}</span></button>`;
     app.classList.toggle('wide', tab==='reports');
     app.innerHTML = body + `
@@ -798,7 +867,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   }
   function eachText(){
     const amt = toCents(form.amount), n = form.split.length;
-    if(!(amt>0) || !n || form.uneven) return '';
+    if(!(amt>0) || !n || form.uneven || form.order) return '';
     let t = fmtIn(Math.round(amt/n), form.cur)+' each';
     if(form.cur!==state.currency && formRate()>0) t += ' (≈ '+fmtIn(Math.round(amt*formRate()/n), state.currency)+')';
     return t;
@@ -814,7 +883,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const old = state.currency, rates = {};
     Object.keys(state.rates).forEach(c => { if(c!==nb) rates[c] = +(state.rates[c]/k).toPrecision(6); });
     rates[old] = +(1/k).toPrecision(6);
-    state.expenses.forEach(e => { if(e.rate) e.rate = +(e.rate/k).toPrecision(10); });     // own rates move with the main currency
+    [...state.expenses, ...state.extras].forEach(e => { if(e.rate) e.rate = +(e.rate/k).toPrecision(10); });     // own rates move with the main currency
     state.currency = nb; state.rates = rates; if(!curs().includes(state.view)) state.view = nb;
     persist(); render();
   }
@@ -853,18 +922,21 @@ html.noscroll,html.noscroll body{overflow:hidden}
       if(renaming===p) renaming = null;
       const n = state.expenses.filter(x=>x.payer===p || x.split.includes(p)).length;
       if(n){ peopleMsg = p+' is in '+n+' expense'+(n>1?'s':'')+'. Edit or delete those first.'; render(); return; }
+      if(state.extras.some(x=>x.payer===p)){ peopleMsg = p+' has a card or loaded one. Delete that first.'; render(); return; }
       state.people = state.people.filter(x=>x!==p); form.split = form.split.filter(x=>x!==p); if(state.lastPayer===p) delete state.lastPayer;
       if(form.payer===p) form.payer = state.people[0]||''; peopleMsg=''; persist(); render();
     }
     else if(act==='edit' && !readOnly) openSheet(t.dataset.id);
     else if(act==='add') openSheet();
+    else if(act==='card') openCard(t.dataset.id);
+    else if(act==='newcard') openCard();
     else if(act==='rename-person'){ renaming = p; renameDraft = p; peopleMsg = ''; render(); focusRename(); }
     else if(act==='rename-cancel'){ renaming = null; peopleMsg = ''; render(); }
     else if(act==='row'){ openRows.has(p)?openRows.delete(p):openRows.add(p); render(); }
     else if(act==='clear'){
       if(!confirm(sync.linked() ? 'Start a new trip on this phone? The online trip stays as it is for everyone.' : 'Remove all travellers and expenses and start over?')) return;
       sync.unlink();
-      state = {name:'New trip', currency:state.currency, rates:state.rates, view:state.view, people:[], expenses:[]};
+      state = {name:'New trip', currency:state.currency, rates:state.rates, view:state.view, people:[], expenses:[], extras:[]};
       editingId=null; form=blankForm(); openRows.clear(); persist(); render();
     }
     else if(act.startsWith('c-')) sync.act(act, t);
@@ -878,18 +950,19 @@ html.noscroll,html.noscroll body{overflow:hidden}
     else if(act==='rate-all'){
       const c = t.dataset.c, l = ownRates(c);
       if(!confirm('Change '+l.length+' '+c+' expense'+(l.length>1?'s':'')+' to 1 '+c+' = '+rateTxt(state.rates[c])+' '+state.currency+'? Balances will change.')) return;
-      l.forEach(e => e.rate = state.rates[c]); persist(); render();
+      l.forEach(e => { (e.src||e).rate = state.rates[c]; }); persist(); render();
     }
     else if(act==='rm-cur'){
       const c = t.dataset.c, n = state.expenses.filter(x=>x.cur===c).length;
       if(n){ flash('curMsg', n+' expense'+(n>1?'s are':' is')+' in '+c+'. Change or delete '+(n>1?'those':'it')+' first.'); return; }
+      if(state.extras.some(x=>x.cur===c)){ flash('curMsg', 'A card uses '+c+'. Delete the card first.'); return; }
       delete state.rates[c]; if(state.view===c) state.view = state.currency; if(form.cur===c) form.cur = state.currency; if(state.lastCur===c) delete state.lastCur;
       persist(); render();
     }
   });
   app.addEventListener('keydown', e => {
     if(e.key==='Escape' && renaming!==null){ renaming = null; peopleMsg = ''; render(); return; }
-    if((e.key==='Enter'||e.key===' ') && e.target.matches('.exp,.bal-row')){ e.preventDefault(); e.target.click(); }
+    if((e.key==='Enter'||e.key===' ') && e.target.matches('.exp,.bal-row,.wallets li')){ e.preventDefault(); e.target.click(); }
   });
 
   // ---- rename a traveller everywhere they appear
@@ -897,8 +970,9 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const sw = p => p===oldName ? newName : p;
     const swKeys = o => { if(o && oldName in o){ const v = o[oldName]; delete o[oldName]; o[newName] = v; } };
     state.people = state.people.map(sw);
-    state.expenses.forEach(e => { e.payer = sw(e.payer); e.split = e.split.map(sw); swKeys(e.shares); });
-    swKeys(state.lastShares); swKeys(form.shares); form.active = sw(form.active);
+    state.expenses.forEach(e => { e.payer = sw(e.payer); e.split = e.split.map(sw); swKeys(e.shares); swKeys(e.orders); });
+    state.extras.forEach(x => { x.payer = sw(x.payer); });
+    swKeys(state.lastShares); swKeys(form.shares); swKeys(form.orders); form.active = sw(form.active);
     if(state.lastPayer===oldName) state.lastPayer = newName;
     form.split = form.split.map(sw); form.payer = sw(form.payer);
     if(openRows.has(oldName)){ openRows.delete(oldName); openRows.add(newName); }
@@ -907,14 +981,14 @@ html.noscroll,html.noscroll body{overflow:hidden}
 
   // ---- quick-add sheet: amount first, remembers payer / category / currency
   const sheetRoot = document.getElementById('sheet-root');
-  let sheetOpen = false, sheetPeopleStep = false, sheetMsg = '', sheetOk = false, addedCount = 0;
-  const sheetDirty = () => !editingId && (toCents(form.amount) > 0 || form.desc.trim() !== '');
+  let cs = null, sheetOpen = false, sheetPeopleStep = false, sheetMsg = '', sheetOk = false, addedCount = 0;
+  const sheetDirty = () => !cs && !editingId && (toCents(form.amount) > 0 || form.desc.trim() !== '');
   function focusIn(sel){ const el = sheetRoot.querySelector(sel); if(el){ el.focus(); } }
   function openSheet(id){
     editingId = id || null;
     if(id){
       const x = state.expenses.find(z => z.id===id); if(!x) return;
-      form = {rate:x.rate ? rateTxt(x.rate) : '', date:x.date||'', cat:x.cat, catNew:'', desc:x.desc||'', amount:String(x.amount), cur:x.cur, payer:x.payer, mode:x.mode||'', modeNew:'', uneven:!!x.shares, shares:{...(x.shares||{})}, active:'', split:[...x.split]};
+      form = {rate:x.rate ? rateTxt(x.rate) : '', date:x.date||'', cat:x.cat, catNew:'', desc:x.desc||'', amount:String(x.amount), cur:x.cur, payer:x.payer, mode:x.mode||'', modeNew:'', uneven:!!x.shares && !x.orders, shares:x.orders ? {} : {...(x.shares||{})}, acct:cardOf(x) ? x.acct : '', order:!!x.orders, orders:{...(x.orders||{})}, rest:x.rest||'', active:'', split:[...x.split]};
     } else form = blankForm();
     sheetOpen = true; sheetPeopleStep = !id && state.people.length===0; sheetMsg = ''; sheetOk = false; addedCount = 0;
     document.documentElement.classList.add('noscroll'); app.inert = true;
@@ -922,7 +996,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   }
   function closeSheet(force){
     if(!force && sheetDirty() && !confirm('Discard this expense?')) return;
-    sheetOpen = false; editingId = null; app.inert = false;
+    sheetOpen = false; editingId = null; cs = null; app.inert = false;
     document.documentElement.classList.remove('noscroll');
     renderSheet(); render();
   }
@@ -930,9 +1004,10 @@ html.noscroll,html.noscroll body{overflow:hidden}
     o = o || {};
     if(!sheetOpen){ sheetRoot.innerHTML = ''; return; }
     const old = sheetRoot.querySelector('.sheet-body'), keep = old ? old.scrollTop : 0;
-    const head = `<div class="sheet-head"><h2>${sheetPeopleStep ? 'Who is going?' : editingId ? 'Edit expense' : 'Add expense'}</h2><button type="button" class="x-btn" data-act="sheet-close" aria-label="Close">&times;</button></div>`;
+    const head = `<div class="sheet-head"><h2>${cs ? esc(cardTitle()) : sheetPeopleStep ? 'Who is going?' : editingId ? 'Edit expense' : 'Add expense'}</h2><button type="button" class="x-btn" data-act="sheet-close" aria-label="Close">&times;</button></div>`;
     let inner;
-    if(sheetPeopleStep){
+    if(cs) inner = cardHtml();
+    else if(sheetPeopleStep){
       inner = `<p class="hint">Add everyone who might pay or share a cost. You can change this later in Travellers.</p>
         <form class="add-person" data-form="sperson"><input name="p" placeholder="Add a name" aria-label="Add a traveller" autocomplete="off"><button class="btn small ghost">Add</button></form>
         <div class="people" style="margin-top:12px">${state.people.map(p=>`<span class="chip" tabindex="-1">${esc(p)}<button type="button" class="x" data-act="rm-sperson" data-p="${esc(p)}" aria-label="Remove ${esc(p)}">×</button></span>`).join('')}</div>
@@ -959,14 +1034,15 @@ html.noscroll,html.noscroll body{overflow:hidden}
         </div>
         <div class="sec s1">
           <div class="sec-head"><span class="sec-num">3</span><span class="sec-title">Payment mode</span><span class="sec-hint">optional</span></div>
-          <div class="pick">${modes().map(m=>`<button type="button" class="chip" data-act="smode" data-m="${esc(m)}" aria-pressed="${m===form.mode}">${esc(m)}</button>`).join('')}<button type="button" class="chip" data-act="smode" data-m="__new" aria-pressed="${form.mode==='__new'}">+ New</button></div>
+          <div class="pick">${modes().map(m=>`<button type="button" class="chip" data-act="smode" data-m="${esc(m)}" aria-pressed="${m===form.mode && !form.acct}">${esc(m)}</button>`).join('')}<button type="button" class="chip" data-act="smode" data-m="__new" aria-pressed="${form.mode==='__new'}">+ New</button></div>
+          ${cards().length ? `<div class="un-fill" style="margin-top:12px">Or pay with a card, using its owner's money:</div><div class="pick" style="margin-top:8px">${cardSort(cards()).map(c=>`<button type="button" class="chip" data-act="sacct" data-id="${esc(c.id)}" aria-pressed="${c.id===form.acct}">${esc(c.name)} &bull; ${esc(c.payer)}</button>`).join('')}</div><div class="un-out" id="acctText" style="margin-top:8px" role="status">${acctLine()}</div>` : ''}
           ${form.mode==='__new' ? `<input class="sh-in" data-ff="modeNew" value="${esc(form.modeNew)}" placeholder="Maya, debit card, LINE Pay" autocomplete="off" aria-label="New payment mode name">` : ''}
         </div>
         <div class="sec s3">
           <div class="sec-head"><span class="sec-num">4</span><span class="sec-title">Split among</span><span class="sec-links"><button type="button" class="linkbtn" data-act="all">Everyone</button> <button type="button" class="linkbtn" data-act="none">Clear</button></span></div>
           <div class="pick">${state.people.map(p=>`<button type="button" class="chip" data-act="toggle" data-p="${esc(p)}" aria-pressed="${form.split.includes(p)}">${esc(p)}</button>`).join('')}</div>
-          <div class="pick" style="margin-top:12px" role="group" aria-label="How to split"><button type="button" class="chip" data-act="seven" aria-pressed="${!form.uneven}">Equally</button><button type="button" class="chip" data-act="suneven" aria-pressed="${form.uneven}">By fraction or %</button></div>
-          ${form.uneven ? unevenHtml() : ''}
+          <div class="pick" style="margin-top:12px" role="group" aria-label="How to split"><button type="button" class="chip" data-act="seven" aria-pressed="${!form.uneven && !form.order}">Equally</button><button type="button" class="chip" data-act="suneven" aria-pressed="${form.uneven}">By fraction or %</button><button type="button" class="chip" data-act="sorder" aria-pressed="${form.order}">By order</button></div>
+          ${form.order ? orderHtml() : form.uneven ? unevenHtml() : ''}
         </div>
         <div class="sheet-foot">
           <div class="msg${sheetOk?' ok':''}" id="formMsg" role="status">${esc(sheetMsg)}</div>
@@ -977,7 +1053,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
         </div>
       </form>`;
     }
-    sheetRoot.innerHTML = `<div class="scrim${o.animate?' enter':''}" data-act="sheet-scrim"></div><div class="sheet${o.animate?' enter':''}" role="dialog" aria-modal="true" aria-label="${editingId?'Edit expense':'Add expense'}">${head}<div class="sheet-body">${inner}</div></div>`;
+    sheetRoot.innerHTML = `<div class="scrim${o.animate?' enter':''}" data-act="sheet-scrim"></div><div class="sheet${o.animate?' enter':''}" role="dialog" aria-modal="true" aria-label="${cs?'Card':editingId?'Edit expense':'Add expense'}">${head}<div class="sheet-body">${inner}</div></div>`;
     const nb = sheetRoot.querySelector('.sheet-body'); if(nb) nb.scrollTop = keep;
     if(o.focus) focusIn(o.focus);
   }
@@ -1012,6 +1088,127 @@ html.noscroll,html.noscroll body{overflow:hidden}
       <div class="pick">${['1/2','1/3','1/4','1/5','1/5.5','1/6'].map(v=>`<button type="button" class="chip" data-act="sfill" data-v="${v}" aria-pressed="${form.shares[a]===v}">${v}</button>`).join('')}</div>
       <div class="msg" id="unMsg" role="status">${r.ok ? '' : esc(r.err)}</div></div>`;
   }
+  // ---- by order: type what each person had, the rest of the bill is divided
+  const orderNow = () => orderCalc(splitNow(), form.orders, toCents(form.amount), form.rest);
+  function orderLine(r){
+    if(r.over) return 'The orders add up to '+fmtIn(r.sum, form.cur)+', which is '+fmtIn(r.over, form.cur)+' more than the amount above.';
+    if(r.err) return r.err;
+    return 'Orders '+fmtIn(r.sum, form.cur)+(r.left ? ' + rest '+fmtIn(r.left, form.cur) : '')+' = '+fmtIn(r.total, form.cur)+(toCents(form.amount)>0 ? '' : '. This will be the amount.');
+  }
+  function orderHtml(){
+    const l = splitNow(); if(!l.length) return '';
+    const r = orderNow();
+    return `<div class="uneven">${l.map(p=>`<div class="un-row ord"><b>${esc(p)}</b><span class="un-out" data-oout="${esc(p)}">${r.out ? fmtIn(r.out[p], form.cur) : ''}</span><span class="or-in"><input data-or="${esc(p)}" value="${esc(form.orders[p]||'')}" inputmode="decimal" placeholder="0" autocomplete="off" enterkeyhint="done" aria-label="What ${esc(p)} ordered"><button type="button" data-act="oplus" data-p="${esc(p)}" aria-label="Add another item for ${esc(p)}">+</button></span></div>`).join('')}
+      <div class="un-fill">Tap + to add another item, like 180+60. If the bill has more, such as service charge or shared dishes, divide the rest:</div>
+      <div class="pick"><button type="button" class="chip" data-act="orest" data-v="" aria-pressed="${form.rest!=='prop'}">Equally</button><button type="button" class="chip" data-act="orest" data-v="prop" aria-pressed="${form.rest==='prop'}">By what each ordered</button></div>
+      <div class="msg${r.err?'':' ok'}" id="orMsg" role="status">${esc(orderLine(r))}</div></div>`;
+  }
+  function refreshOrders(){
+    if(!form.order) return;
+    const r = orderNow(), m = sheetRoot.querySelector('#orMsg');
+    sheetRoot.querySelectorAll('[data-oout]').forEach(el => el.textContent = r.out ? fmtIn(r.out[el.dataset.oout], form.cur) : '');
+    if(m){ m.textContent = orderLine(r); m.classList.toggle('ok', !r.err); }
+  }
+  const formCents = () => { const a = toCents(form.amount); return a>0 ? a : form.order ? orderNow().sum : 0; };
+  function acctLine(){
+    const c = cardOf(form); if(!c) return '';
+    const old = editingId && state.expenses.find(e => e.id===editingId && e.acct===c.id && e.cur===c.cur), have = cardBal(c) + (old ? Math.round(old.amount*100) : 0), left = have - formCents();
+    return esc(left<0 ? 'Only '+fmtIn(have, c.cur)+' is on this card. You can still save, then load it.' : fmtIn(have, c.cur)+' on this card, '+fmtIn(left, c.cur)+' after this.');
+  }
+  function refreshAcct(){ const el = sheetRoot.querySelector('#acctText'); if(el) el.innerHTML = acctLine(); }
+
+  // ---- card sheets: add cards, load one, see its history
+  function openCard(id){
+    const tw = curs().find(c => c!==state.currency) || state.currency;
+    cs = id ? {id, amount:'', date:today(), by:(cards().find(c => c.id===id)||{}).payer, msg:''}
+      : {mode:'EasyCard', cur:tw, owners:state.people.filter(p => !cards().some(c => c.payer===p)), amount:'', by:'', date:today(), msg:''};
+    if(!id && !cs.owners.length) cs.owners = [...state.people];
+    const was = sheetOpen; sheetOpen = true; sheetPeopleStep = false; editingId = null;
+    document.documentElement.classList.add('noscroll'); app.inert = true;
+    renderSheet({animate:!was});
+  }
+  const csCard = () => cs && cs.id ? cards().find(c => c.id===cs.id) : null;
+  const cardTitle = () => cs.id ? (csCard()||{name:'Card'}).name : 'Add cards';
+  function cardHtml(){
+    const byChips = (list, first) => `<div class="pick">${first}${list.map(p=>`<button type="button" class="chip" data-act="csby" data-p="${esc(p)}" aria-pressed="${cs.by===p}">${esc(p)}</button>`).join('')}</div>`;
+    const msg = `<div class="msg${cs.ok?' ok':''}" role="status">${esc(cs.msg)}</div>`;
+    if(!cs.id) return `<form class="sheet-form" data-form="newcard">
+        <div class="sec s1"><div class="sec-head"><span class="sec-title">Type</span></div>
+          <div class="pick">${modes().map(m=>`<button type="button" class="chip" data-act="csmode" data-m="${esc(m)}" aria-pressed="${m===cs.mode}">${esc(m)}</button>`).join('')}</div></div>
+        <div class="sec s2"><div class="sec-head"><span class="sec-title">Whose cards?</span><span class="sec-hint">one card each</span></div>
+          <div class="pick">${state.people.map(p=>`<button type="button" class="chip" data-act="csown" data-p="${esc(p)}" aria-pressed="${cs.owners.includes(p)}">${esc(p)}</button>`).join('')}</div>
+          <p class="hint" style="margin-bottom:0">The owner is the person whose money is on the card. If you pay for the whole family, you can own several: add them one at a time.</p></div>
+        <div class="sec s1"><div class="sec-head"><span class="sec-title">Money already on each card</span><span class="sec-hint">optional</span></div>
+          <div class="amt-big"><select class="cur-sel" data-cs="cur" aria-label="Card currency">${curs().map(c=>`<option ${c===cs.cur?'selected':''}>${esc(c)}</option>`).join('')}</select><input class="amount-big" data-cs="amount" value="${esc(cs.amount)}" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="Amount on each card"></div>
+          <div class="un-fill" style="margin:12px 0 8px">Who paid for it?</div>
+          ${byChips(state.people, `<button type="button" class="chip" data-act="csby" data-p="" aria-pressed="${!cs.by}">Each owner</button>`)}</div>
+        <div class="sheet-foot">${msg}<div class="sheet-actions"><button class="btn">Add ${cs.owners.length||''} card${cs.owners.length===1?'':'s'}</button></div></div></form>`;
+    const c = csCard(); if(!c) return '<p class="hint">This card was deleted on another phone.</p>';
+    const b = cardBal(c), hist = [...loadsOf(c).map(l => ({...l, load:true})), ...spentOn(c)].sort((x,y) => x.date===y.date ? (x.id<y.id ? 1 : -1) : x.date<y.date ? 1 : -1);
+    return `<div class="card-bal ${b<0?'neg':''}">${fmtIn(b, c.cur)}</div>
+      <p class="hint">Left on ${esc(c.payer)}'s card. Loaded ${fmtIn(sumCents(loadsOf(c)), c.cur)}, spent ${fmtIn(sumCents(spentOn(c)), c.cur)}.</p>
+      <form class="sheet-form" data-form="load"><div class="sec s2"><div class="sec-head"><span class="sec-title">Load money</span><span class="sec-hint">${esc(c.cur)}</span></div>
+        <input class="sh-in" data-cs="amount" value="${esc(cs.amount)}" inputmode="decimal" placeholder="500" autocomplete="off" enterkeyhint="done" aria-label="Amount to load">
+        <label class="date-row"><span>Date</span><input type="date" data-cs="date" value="${esc(cs.date)}"></label>
+        <div class="un-fill" style="margin:12px 0 8px">Who paid for it? If it isn't ${esc(c.payer)}, ${esc(c.payer)} will owe them this amount.</div>
+        ${byChips(state.people, '')}
+        <div class="sheet-actions" style="margin-top:12px"><button class="btn">Load</button></div>${msg}</div></form>
+      <div class="foot" style="margin-top:14px"><button type="button" class="btn ghost small" data-act="csuse">Add expense with this card</button></div>
+      <h3 class="h3">History</h3>
+      ${hist.length ? `<ul class="hist">${hist.map(h=>`<li><span>${h.load ? 'Loaded by '+esc(h.payer) : esc(title(h))}<small>${dayTxt(h.date)}</small></span><b class="${h.load?'pos':''}">${h.load?'+':'−'}${fmtIn(Math.round(h.amount*100), c.cur)}</b>${h.load?`<button type="button" class="x" data-act="csdel" data-id="${esc(h.id)}" aria-label="Delete this load">×</button>`:''}</li>`).join('')}</ul>` : '<p class="hint">Nothing yet.</p>'}
+      <form class="rename-row" data-form="cardname" style="margin-top:16px"><input name="n" value="${esc(c.name)}" aria-label="Card name" autocomplete="off" enterkeyhint="done"><button class="btn small ghost">Rename</button></form>
+      <div class="foot" style="margin-top:12px"><button type="button" class="btn ghost small" data-act="csrm">Delete card</button></div>`;
+  }
+  const csMsg = (m, ok) => { cs.msg = m; cs.ok = !!ok; renderSheet(); };
+  function pushLoad(c, cents, by, date){
+    const l = {id:newId(), kind:'load', acct:c.id, amount:cents/100, cur:c.cur, payer:by, date:isDate(date) ? date : ''};
+    if(c.cur!==state.currency) l.rate = rateOf(c.cur);
+    state.extras.push(l);
+  }
+  function cardSubmit(f, el){
+    if(f==='newcard'){
+      const raw = cs.amount.trim(), cents = raw ? toCents(raw) : 0;
+      if(!cs.owners.length) return csMsg('Pick at least one owner.');
+      if(raw && !(cents>0)) return csMsg('Type an amount above zero, or leave it blank.');
+      let n = 1; const used = new Set(cards().map(c => c.name.toLowerCase()));
+      state.people.filter(p => cs.owners.includes(p)).forEach(p => {
+        while(used.has((cs.mode+' '+n).toLowerCase())) n++;
+        const c = {id:newId(), kind:'card', name:cs.mode+' '+n, mode:cs.mode, payer:p, cur:cs.cur}; used.add(c.name.toLowerCase());
+        state.extras.push(c); if(cents) pushLoad(c, cents, cs.by||p, cs.date);
+      });
+      persist(); closeSheet(true); return;
+    }
+    const c = csCard(); if(!c) return;
+    if(f==='load'){
+      const cents = toCents(cs.amount); if(!(cents>0)) return csMsg('Type an amount above zero.');
+      if(!state.people.includes(cs.by)) return csMsg('Pick who paid for it.');
+      pushLoad(c, cents, cs.by, cs.date); cs.amount = ''; persist(); render(); csMsg('Loaded '+fmtIn(cents, c.cur)+'.', true);
+    } else if(f==='cardname'){
+      const n = el.n.value.trim(); if(!n) return;
+      c.name = n; persist(); render(); csMsg('');
+    }
+  }
+  function cardAct(act, t){
+    const p = t.dataset.p, c = csCard();
+    if(act==='csby') cs.by = p;
+    else if(act==='csmode') cs.mode = t.dataset.m;
+    else if(act==='csown') cs.owners = cs.owners.includes(p) ? cs.owners.filter(x => x!==p) : [...cs.owners, p];
+    else if(!c) return;
+    else if(act==='csdel'){ if(!confirm('Delete this load?')) return; state.extras = state.extras.filter(x => x.id!==t.dataset.id); persist(); render(); }
+    else if(act==='csuse'){ cs = null; openSheet(); useCard(c); renderSheet({focus:'[data-ff="amount"]'}); return; }
+    else if(act==='csrm'){
+      const n = spentOn(c).length;
+      if(n) return csMsg(n+' expense'+(n>1?'s use':' uses')+' this card. Change or delete '+(n>1?'those':'it')+' first.');
+      if(!confirm('Delete '+c.name+' and the money loaded on it?')) return;
+      state.extras = state.extras.filter(x => x.id!==c.id && x.acct!==c.id); persist(); closeSheet(true); return;
+    }
+    cs.msg = ''; renderSheet();
+  }
+  // Paying with a card uses its owner's money and its currency.
+  function useCard(c){
+    form.acct = c.id; form.mode = c.mode; form.modeNew = ''; form.payer = c.payer;
+    if(form.cur!==c.cur){ form.cur = c.cur; form.rate = tripRateTxt(c.cur); }
+  }
   function refreshShares(){
     if(!form.uneven) return;
     const r = fractions(splitNow(), form.shares), a = activePerson();
@@ -1026,7 +1223,9 @@ html.noscroll,html.noscroll body{overflow:hidden}
   sheetRoot.addEventListener('focusin', e => { if(e.target.dataset.sh!==undefined){ form.active = e.target.dataset.sh; refreshShares(); } });
   function flashSheet(text, ok){ sheetMsg = text; sheetOk = !!ok; const el = sheetRoot.querySelector('#formMsg'); if(el){ el.textContent = text; el.classList.toggle('ok', !!ok); } }
   function saveExpense(more){
-    const amt = toCents(form.amount);
+    const split0 = splitNow(), ord = form.order && split0.length ? orderNow() : null;
+    if(ord && ord.err) return flashSheet(orderLine(ord));
+    const amt = ord ? ord.total : toCents(form.amount);
     let cat = form.cat==='__new' ? (form.catNew||'').trim() : form.cat;
     if(!(amt>0)) return flashSheet('Enter an amount above zero.');
     if(!cat) return flashSheet('Name the new category, or pick one from the list.');
@@ -1036,8 +1235,9 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(!splitNow().length) return flashSheet('Pick at least one person to share it.');
     cat = cats().find(c=>c.toLowerCase()===cat.toLowerCase()) || (cat.charAt(0).toUpperCase()+cat.slice(1));
     const rate = formRate(); if(!(rate>0)) return flashSheet('Type an exchange rate above zero, or leave it blank to use the trip rate.');
-    const split = splitNow(); let given = null;
-    if(form.uneven){
+    const split = ord ? split0.filter(p => ord.out[p]>0) : split0; let given = null;
+    if(ord){ given = {}; split.forEach(p => given[p] = ord.out[p]/100+'/'+ord.total/100); }     // exact amounts, kept as fractions of the bill
+    else if(form.uneven){
       const chk = fractions(split, form.shares); if(!chk.ok) return flashSheet(chk.err);
       const typed = split.filter(p => (form.shares[p]||'').trim());
       if(typed.length){ given = {}; typed.forEach(p => given[p] = form.shares[p].trim()); }     // all blank is just an equal split
@@ -1045,35 +1245,41 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(mode) mode = modes().find(m=>m.toLowerCase()===mode.toLowerCase()) || (mode.charAt(0).toUpperCase()+mode.slice(1));
     const data = {date:isDate(form.date) ? form.date : '', cat, desc:form.desc.trim(), amount:amt/100, cur:form.cur, payer:form.payer, mode, split};
     if(form.cur!==state.currency && String(form.rate||'').trim()) data.rate = rate;
-    if(given){ data.shares = given; state.lastShares = {...given}; }
+    if(given){ data.shares = given; if(!ord) state.lastShares = {...given}; }
+    if(ord){ data.orders = {}; split.forEach(p => { if(parseOrder(form.orders[p])>0) data.orders[p] = String(form.orders[p]).replace(/\s/g,'').replace(/\++$/,''); }); if(form.rest==='prop') data.rest = 'prop'; }
+    const card = cardOf(form); if(card && card.cur===form.cur && card.payer===form.payer) data.acct = card.id;
     const old = editingId && state.expenses.find(z=>z.id===editingId);
-    if(old){ const x = old; delete x.shares; delete x.rate; Object.assign(x, data); }
+    if(old){ const x = old; ['shares','rate','acct','orders','rest'].forEach(k => delete x[k]); Object.assign(x, data); }
     else state.expenses.push({id:editingId || newId(), ...data});     // deleted on another phone while open here: keep this version
     state.lastCat = cat; state.lastCur = form.cur; state.lastPayer = form.payer; state.lastMode = mode;
     persist();
     if(editingId || !more){ closeSheet(true); return; }
     addedCount++;
     const shown = data.desc ? cat+': '+data.desc : cat;
-    form.cat = cat; form.catNew = ''; form.mode = mode; form.modeNew = ''; form.amount = ''; form.desc = '';     // date, payer, payment mode, currency, rate and split stay for the next one
+    form.cat = cat; form.catNew = ''; form.mode = mode; form.modeNew = ''; form.amount = ''; form.desc = ''; form.orders = {};     // date, payer, payment mode, currency, rate and split stay for the next one
     sheetMsg = 'Saved '+shown+' ('+fmtIn(Math.round(amt), data.cur)+'). '+addedCount+' added so far.'; sheetOk = true;
     render(); renderSheet({focus:'[data-ff="amount"]'});
   }
   sheetRoot.addEventListener('input', e => {
     const t = e.target;
     if(t.dataset.sh!==undefined){ form.shares[t.dataset.sh] = t.value; freeOne(t.dataset.sh); refreshShares(); return; }
+    if(t.dataset.cs){ cs[t.dataset.cs] = t.value; return; }
+    if(sheetMsg && !sheetOk) flashSheet('');
+    if(t.dataset.or!==undefined){ form.orders[t.dataset.or] = t.value; refreshOrders(); refreshAcct(); return; }
     if(!t.dataset.ff) return;
     form[t.dataset.ff] = t.value;
     if(t.dataset.ff==='rate' || t.dataset.ff==='amount'){ const rl = sheetRoot.querySelector('#rateText'); if(rl) rl.textContent = rateLine(); }
     if(t.dataset.ff==='rate'){ const el = sheetRoot.querySelector('#eachText'); if(el) el.textContent = eachText(); }
-    if(t.dataset.ff==='amount'){ const el = sheetRoot.querySelector('#eachText'); if(el) el.textContent = eachText(); refreshShares(); }
+    if(t.dataset.ff==='amount'){ const el = sheetRoot.querySelector('#eachText'); if(el) el.textContent = eachText(); refreshShares(); refreshOrders(); refreshAcct(); }
   });
   sheetRoot.addEventListener('change', e => {
     const t = e.target;
-    if(t.dataset.ff==='cur'){ form.cur = t.value; form.rate = tripRateTxt(form.cur); state.lastCur = t.value; persist(); renderSheet({focus:'[data-ff="amount"]'}); }
+    if(t.dataset.ff==='cur'){ form.cur = t.value; if(cardOf(form) && cardOf(form).cur!==form.cur) form.acct = ''; form.rate = tripRateTxt(form.cur); state.lastCur = t.value; persist(); renderSheet({focus:'[data-ff="amount"]'}); }
   });
   sheetRoot.addEventListener('submit', e => {
     e.preventDefault();
     const f = e.target.dataset.form;
+    if(cs){ cardSubmit(f, e.target); return; }
     if(f==='sexpense') saveExpense(false);
     if(f==='sperson'){
       const name = e.target.p.value.trim(); peopleMsg = '';
@@ -1088,11 +1294,16 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const act = t.dataset.act, p = t.dataset.p;
     if(act==='sheet-close' || act==='sheet-scrim') closeSheet();
     else if(act==='scat'){ form.cat = t.dataset.c; if(form.cat!=='__new') state.lastCat = form.cat; renderSheet({focus: form.cat==='__new' ? '[data-ff="catNew"]' : null}); }
-    else if(act==='spayer'){ form.payer = p; renderSheet(); }
-    else if(act==='seven'){ form.uneven = false; renderSheet(); }
-    else if(act==='suneven'){ form.uneven = true; if(!Object.keys(form.shares).length) form.shares = {...(state.lastShares||{})}; renderSheet(); }
+    else if(cs) cardAct(act, t);
+    else if(act==='sacct'){ const c = cards().find(x=>x.id===t.dataset.id); if(form.acct===t.dataset.id || !c) form.acct = ''; else useCard(c); renderSheet(); }
+    else if(act==='sorder'){ form.order = true; form.uneven = false; renderSheet(); }
+    else if(act==='orest'){ form.rest = t.dataset.v; renderSheet(); }
+    else if(act==='oplus'){ const el = sheetRoot.querySelectorAll('[data-or]'); [...el].forEach(i => { if(i.dataset.or!==p) return; const v = i.value.trim(); if(v && !/\+$/.test(v)) i.value = form.orders[p] = v+'+'; i.focus(); try{ i.setSelectionRange(i.value.length, i.value.length); }catch(_){} }); }
+    else if(act==='spayer'){ form.payer = p; if(cardOf(form) && cardOf(form).payer!==p) form.acct = ''; renderSheet(); }
+    else if(act==='seven'){ form.uneven = form.order = false; renderSheet(); }
+    else if(act==='suneven'){ form.uneven = true; form.order = false; if(!Object.keys(form.shares).length) form.shares = {...(state.lastShares||{})}; renderSheet(); }
     else if(act==='sfill'){ const a = activePerson(); form.shares[a] = t.dataset.v; form.active = a; renderSheet(); }
-    else if(act==='smode'){ form.mode = form.mode===t.dataset.m ? '' : t.dataset.m; renderSheet({focus: form.mode==='__new' ? '[data-ff="modeNew"]' : null}); }
+    else if(act==='smode'){ form.mode = form.mode===t.dataset.m && !form.acct ? '' : t.dataset.m; form.acct = ''; renderSheet({focus: form.mode==='__new' ? '[data-ff="modeNew"]' : null}); }
     else if(act==='toggle'){ form.split = form.split.includes(p) ? form.split.filter(x=>x!==p) : [...form.split,p]; renderSheet(); }
     else if(act==='all'){ form.split = [...state.people]; renderSheet(); }
     else if(act==='none'){ form.split = []; renderSheet(); }
@@ -1255,7 +1466,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       ...people.map(p => [p, N(n(per[p].paid)), N(n(per[p].owe)), N(n(per[p].net))]),
       [B('Total'), NB(n(tot('paid'))), NB(n(tot('owe'))), NB(n(tot('net')))]];
     const expenses = [[H('#'),H('Date'),H('Category'),H('Details'),H('Paid by'),H('Payment mode'),H('Currency'),H('Amount'),H('Rate to '+cur),H('Amount ('+cur+')'),H('Split among'),H('Share each ('+cur+')')],
-      ...[...state.expenses].sort(byDate).map((e,i) => [i+1, D(e.date), e.cat, e.desc||'', e.payer, e.mode||'', e.cur, N(e.amount), {v:+(rateFor(e)/rateOf(cur)).toFixed(6), s:6}, N(n(baseCents(e))), e.shares ? unevenTxt(e) : e.split.join(', '), e.shares ? 'By share' : N(n(Math.round(baseCents(e)/(e.split.length||1))))]),
+      ...[...state.expenses].sort(byDate).map((e,i) => [i+1, D(e.date), e.cat, e.desc||'', e.payer, (cardOf(e)||{}).name || e.mode||'', e.cur, N(e.amount), {v:+(rateFor(e)/rateOf(cur)).toFixed(6), s:6}, N(n(baseCents(e))), e.shares ? unevenTxt(e) : e.split.join(', '), e.shares ? 'By share' : N(n(Math.round(baseCents(e)/(e.split.length||1))))]),
       [B('Total'),'','','','','','','','',NB(n(total))]];
     const byCat = {}; state.expenses.forEach(e => { byCat[e.cat] = (byCat[e.cat]||0) + baseCents(e); });
     const cats = [[H('Category'), H('Amount ('+cur+')'), H('Share of trip')],
@@ -1267,6 +1478,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const byMode = [[H('Payment mode'), H('Amount ('+cur+')'), H('Share of trip')],
       ...modeTotals().map(([m,v]) => [m, N(n(v)), {v:total?+(v/total).toFixed(4):0, s:5}]),
       [B('Total'), NB(n(total))]];
+    const cardRows = [['Card','Owner','Currency','Loaded','Spent','Left'].map(H), ...cardSort(cards()).map(c => [c.name, c.payer, c.cur, N(sumCents(loadsOf(c))/100), N(sumCents(spentOn(c))/100), N(cardBal(c)/100)]),
+      [], ['Date','Card','Loaded by','Amount'].map(H), ...cardSort(cards()).flatMap(c => loadsOf(c).sort(byDate).map(l => [D(l.date), c.name, l.payer, N(l.amount)]))];
     const matrix = [[H('Expense'), H('Paid by'), H('Amount paid ('+cur+')'), ...people.map(H)],
       ...rows.flatMap(r => [[r.label, r.payer, N(r.amount), ...r.paidCells.map(c=>N(n(c)))],
                             [r.uneven ? 'Divided: '+r.uneven : 'Divided by '+r.n, '', '', ...r.shareCells.map(c=>N(-n(c)))]]),
@@ -1290,7 +1503,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
         offset.push([a, b2, N(n(owes)), N(n(off)), N(n(owes>back ? owes-back : 0))]); });
       offset.push([]); });
     if(offset.length===1) offset.push(['Nobody owes anyone']);
-    return [{name:'Summary', rows:summary},{name:'Expenses', rows:expenses},{name:'By day', rows:byDay},{name:'By category', rows:cats},{name:'By payment mode', rows:byMode},{name:'Who paid for what', rows:matrix},{name:'Payments per person', rows:perPerson},{name:'Offset details', rows:offset},{name:'Direct payments', rows:direct}];
+    return [{name:'Summary', rows:summary},{name:'Expenses', rows:expenses},{name:'By day', rows:byDay},{name:'By category', rows:cats},{name:'By payment mode', rows:byMode},...(cards().length ? [{name:'Cards', rows:cardRows}] : []),{name:'Who paid for what', rows:matrix},{name:'Payments per person', rows:perPerson},{name:'Offset details', rows:offset},{name:'Direct payments', rows:direct}];
   }
   function exportXlsx(){
     if(!state.expenses.length){ note('Add an expense first.', 'exportMsg'); return; }
@@ -1305,7 +1518,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     r.onload = () => {
       let x = null, bad = 0;
       try{ const raw = JSON.parse(r.result), n = raw.expenses.length; x = normalize(raw); bad = x ? n - x.expenses.length : 0; }catch(e){ x = null; }
-      if(x && (x.people.length > 200 || x.expenses.length > 5000)){ note('That backup has too many travellers or expenses.'); input.value = ''; return; }
+      if(x && (x.people.length > 200 || x.expenses.length + x.extras.length > 5000)){ note('That backup has too many travellers or expenses.'); input.value = ''; return; }
       if(!x){ note('That file is not a Trip Split backup.'); return; }
       delete x.sync;
       if(!confirm('Replace what is on this phone with "'+x.name+'" ('+x.expenses.length+' expenses)?'+(bad ? ' '+bad+' damaged expense'+(bad>1?'s':'')+' in the file will be left out.' : '')+(sync.linked() ? ' This phone will stop syncing. The online trip is not changed.' : ''))){ input.value=''; return; }
