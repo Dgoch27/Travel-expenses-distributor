@@ -338,7 +338,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <script src="sync.js"></script>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v5.1', APP_DATE = '30 Dec 2026';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v5.2', APP_DATE = '30 Dec 2026';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {extras:[], name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -420,7 +420,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     x.extras = (Array.isArray(x.extras) ? x.extras : []).map(e => {
       if(!e || typeof e!=='object' || !isId(e.id) || seen.has(e.id) || !isCur(e.cur) || !txt(e.payer)) return null;
       const o = e.kind==='card' && txt(e.name) ? {id:e.id, kind:'card', name:txt(e.name), mode:txt(e.mode), payer:txt(e.payer), cur:e.cur}
-        : e.kind==='load' && isId(e.acct) && posNum(e.amount) ? {id:e.id, kind:'load', acct:e.acct, amount:posNum(e.amount), cur:e.cur, payer:txt(e.payer), date:isDate(e.date) ? e.date : '', ...(posNum(e.rate) ? {rate:posNum(e.rate)} : {})} : null;
+        : e.kind==='load' && isId(e.acct) && posNum(e.amount) ? {id:e.id, kind:'load', acct:e.acct, amount:posNum(e.amount), cur:e.cur, payer:txt(e.payer), date:isDate(e.date) ? e.date : '', ...(posNum(e.rate) ? {rate:posNum(e.rate)} : {}), ...(isId(e.from) && e.from!==e.acct ? {from:e.from} : {})} : null;
       if(o){ seen.add(o.id); if(!x.people.includes(o.payer)) x.people.push(o.payer); }
       return o;
     }).filter(Boolean);
@@ -524,7 +524,9 @@ html.noscroll,html.noscroll body{overflow:hidden}
   const loadsOf = c => state.extras.filter(x => x.kind==='load' && x.acct===c.id && x.cur===c.cur);
   const spentOn = c => state.expenses.filter(e => e.acct===c.id && e.cur===c.cur);
   const sumCents = l => l.reduce((a,x) => a+Math.round(x.amount*100), 0);
-  const cardBal = c => sumCents(loadsOf(c)) - sumCents(spentOn(c));
+  // Money moved from this wallet onto other cards.
+  const movedOf = c => cards().filter(x => x.id!==c.id).flatMap(loadsOf).filter(l => l.from===c.id && l.cur===c.cur);
+  const cardBal = c => sumCents(loadsOf(c)) - sumCents(spentOn(c)) - sumCents(movedOf(c));
   const cardSort = l => [...l].sort((a,b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
   // The money on a card is its owner's. When someone else loads it, the owner owes them that amount.
   const lent = () => cards().flatMap(c => loadsOf(c).filter(l => l.payer!==c.payer).map(l => ({src:l, id:l.id, date:l.date, cat:'Loaded', desc:c.name+' for '+c.payer, amount:l.amount, cur:l.cur, rate:l.rate, payer:l.payer, split:[c.payer], mode:''})));
@@ -734,7 +736,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       cards: !state.people.length ? '' : `<section>
         <h2>Cards &amp; wallets</h2>
         ${cards().length ? `<p class="hint">Money left on each card. Tap one to load it or see where it went.</p><ul class="hist card wallets">${cardSort(cards()).map(c=>{ const b = cardBal(c); return `<li tabindex="0" role="button" data-act="card" data-id="${esc(c.id)}"><span><b class="wn">${esc(c.name)}</b> <span class="wo">${esc(c.payer)}</span></span><b class="${b<0?'neg':''}">${fmtIn(b, c.cur)}</b></li>`; }).join('')}</ul>` : '<p class="hint">Track the money loaded on each EasyCard or wallet, and what is left on it.</p>'}
-        <div class="foot" style="margin-top:12px"><button class="btn ghost small" data-act="newcard">Add cards</button></div>
+        <div class="foot" style="margin-top:12px"><button class="btn ghost small" data-act="newcard">Add card / wallet</button></div>
       </section>`,
       cats: `      ${catRows.length?`<section>
         <h2>Spending by category</h2>
@@ -1138,47 +1140,61 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const tw = curs().find(c => c!==state.currency) || state.currency;
     cs = id ? {id, amount:'', date:today(), by:(cards().find(c => c.id===id)||{}).payer, msg:''}
       : {mode:'EasyCard', cur:tw, owners:state.people.filter(p => !cards().some(c => c.payer===p)), amount:'', by:'', date:today(), msg:''};
+    cs.from = '';
+    if(id){     // start with the owner's own cash, when it is tracked
+      const c = cards().find(x => x.id===id), w = c && c.mode!=='Cash' && cardSort(cards()).find(x => x.mode==='Cash' && x.payer===c.payer && x.cur===c.cur); if(w) cs.from = w.id;
+    }
     if(!id && !cs.owners.length) cs.owners = [...state.people];
     const was = sheetOpen; sheetOpen = true; sheetPeopleStep = false; editingId = null;
     document.documentElement.classList.add('noscroll'); app.inert = true;
     renderSheet({animate:!was});
   }
   const csCard = () => cs && cs.id ? cards().find(c => c.id===cs.id) : null;
-  const cardTitle = () => cs.id ? (csCard()||{name:'Card'}).name : 'Add cards';
+  const cardTitle = () => cs.id ? (csCard()||{name:'Card'}).name : 'Add card / wallet';
   function cardHtml(){
     const byChips = (list, first) => `<div class="pick">${first}${list.map(p=>`<button type="button" class="chip" data-act="csby" data-p="${esc(p)}" aria-pressed="${cs.by===p}">${esc(p)}</button>`).join('')}</div>`;
+    const src = cardSort(cards()).filter(w => w.id!==cs.id && w.mode!=='EasyCard' && w.cur===(cs.id ? (csCard()||{}).cur : cs.cur));
+    const fromHtml = src.length ? `<div class="un-fill" style="margin:12px 0 8px">Taken from a wallet? That wallet goes down by the same amount.</div><div class="pick"><button type="button" class="chip" data-act="csfrom" data-id="" aria-pressed="${!cs.from}">No</button>${src.map(w=>`<button type="button" class="chip" data-act="csfrom" data-id="${esc(w.id)}" aria-pressed="${cs.from===w.id}">${esc(w.name)} &bull; ${esc(w.payer)}</button>`).join('')}</div><div class="un-out" id="fromText" style="margin-top:8px" role="status">${fromLine()}</div>` : '';
     const msg = `<div class="msg${cs.ok?' ok':''}" role="status">${esc(cs.msg)}</div>`;
     if(!cs.id) return `<form class="sheet-form" data-form="newcard">
         <div class="sec s1"><div class="sec-head"><span class="sec-title">Type</span></div>
           <div class="pick">${modes().map(m=>`<button type="button" class="chip" data-act="csmode" data-m="${esc(m)}" aria-pressed="${m===cs.mode}">${esc(m)}</button>`).join('')}</div></div>
-        <div class="sec s2"><div class="sec-head"><span class="sec-title">Whose cards?</span><span class="sec-hint">one card each</span></div>
+        <div class="sec s2"><div class="sec-head"><span class="sec-title">Whose?</span><span class="sec-hint">one for each person</span></div>
           <div class="pick">${state.people.map(p=>`<button type="button" class="chip" data-act="csown" data-p="${esc(p)}" aria-pressed="${cs.owners.includes(p)}">${esc(p)}</button>`).join('')}</div>
-          <p class="hint" style="margin-bottom:0">The owner is the person whose money is on the card. If you pay for the whole family, you can own several: add them one at a time.</p></div>
-        <div class="sec s1"><div class="sec-head"><span class="sec-title">Money already on each card</span><span class="sec-hint">optional</span></div>
+          <p class="hint" style="margin-bottom:0">The owner is the person whose money it is. If you pay for the whole family, you can own several: add them one at a time.</p></div>
+        <div class="sec s1"><div class="sec-head"><span class="sec-title">Money already on each one</span><span class="sec-hint">optional</span></div>
           <div class="amt-big"><select class="cur-sel" data-cs="cur" aria-label="Card currency">${curs().map(c=>`<option ${c===cs.cur?'selected':''}>${esc(c)}</option>`).join('')}</select><input class="amount-big" data-cs="amount" value="${esc(cs.amount)}" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="Amount on each card"></div>
           <div class="un-fill" style="margin:12px 0 8px">Who paid for it?</div>
-          ${byChips(state.people, `<button type="button" class="chip" data-act="csby" data-p="" aria-pressed="${!cs.by}">Each owner</button>`)}</div>
-        <div class="sheet-foot">${msg}<div class="sheet-actions"><button class="btn">Add ${cs.owners.length||''} card${cs.owners.length===1?'':'s'}</button></div></div></form>`;
+          ${byChips(state.people, `<button type="button" class="chip" data-act="csby" data-p="" aria-pressed="${!cs.by}">Each owner</button>`)}
+          ${fromHtml}</div>
+        <div class="sheet-foot">${msg}<div class="sheet-actions"><button class="btn">Add${cs.owners.length>1 ? ' '+cs.owners.length : ''}</button></div></div></form>`;
     const c = csCard(); if(!c) return '<p class="hint">This card was deleted on another phone.</p>';
-    const b = cardBal(c), hist = [...loadsOf(c).map(l => ({...l, load:true})), ...spentOn(c)].sort((x,y) => x.date===y.date ? (x.id<y.id ? 1 : -1) : x.date<y.date ? 1 : -1);
+    const b = cardBal(c), hist = [...loadsOf(c).map(l => ({...l, load:true})), ...movedOf(c).map(l => ({...l, moved:true})), ...spentOn(c)].sort((x,y) => x.date===y.date ? (x.id<y.id ? 1 : -1) : x.date<y.date ? 1 : -1);
     return `<div class="card-bal ${b<0?'neg':''}">${fmtIn(b, c.cur)}</div>
-      <p class="hint">Left on ${esc(c.payer)}'s card. Loaded ${fmtIn(sumCents(loadsOf(c)), c.cur)}, spent ${fmtIn(sumCents(spentOn(c)), c.cur)}.</p>
+      <p class="hint">Left on ${esc(c.payer)}'s card. Loaded ${fmtIn(sumCents(loadsOf(c)), c.cur)}, spent ${fmtIn(sumCents(spentOn(c)), c.cur)}${movedOf(c).length ? ', moved to other cards '+fmtIn(sumCents(movedOf(c)), c.cur) : ''}.</p>
       <form class="sheet-form" data-form="load"><div class="sec s2"><div class="sec-head"><span class="sec-title">Load money</span><span class="sec-hint">${esc(c.cur)}</span></div>
         <input class="sh-in" data-cs="amount" value="${esc(cs.amount)}" inputmode="decimal" placeholder="500" autocomplete="off" enterkeyhint="done" aria-label="Amount to load">
         <label class="date-row"><span>Date</span><input type="date" data-cs="date" value="${esc(cs.date)}"></label>
         <div class="un-fill" style="margin:12px 0 8px">Who paid for it? If it isn't ${esc(c.payer)}, ${esc(c.payer)} will owe them this amount.</div>
         ${byChips(state.people, '')}
+        ${fromHtml}
         <div class="sheet-actions" style="margin-top:12px"><button class="btn">Load</button></div>${msg}</div></form>
       <div class="foot" style="margin-top:14px"><button type="button" class="btn ghost small" data-act="csuse">Add expense with this card</button></div>
       <h3 class="h3">History</h3>
-      ${hist.length ? `<ul class="hist">${hist.map(h=>`<li><span>${h.load ? 'Loaded by '+esc(h.payer) : esc(title(h))}<small>${dayTxt(h.date)}</small></span><b class="${h.load?'pos':''}">${h.load?'+':'−'}${fmtIn(Math.round(h.amount*100), c.cur)}</b>${h.load?`<button type="button" class="x" data-act="csdel" data-id="${esc(h.id)}" aria-label="Delete this load">×</button>`:''}</li>`).join('')}</ul>` : '<p class="hint">Nothing yet.</p>'}
+      ${hist.length ? `<ul class="hist">${hist.map(h=>`<li><span>${h.load ? 'Loaded by '+esc(h.payer)+(cards().some(w=>w.id===h.from) ? ' from '+esc(cards().find(w=>w.id===h.from).name) : '') : h.moved ? 'Loaded '+esc((cardOf(h)||{}).name) : esc(title(h))}<small>${dayTxt(h.date)}</small></span><b class="${h.load?'pos':''}">${h.load?'+':'−'}${fmtIn(Math.round(h.amount*100), c.cur)}</b>${h.load||h.moved?`<button type="button" class="x" data-act="csdel" data-id="${esc(h.id)}" aria-label="Delete this load">×</button>`:''}</li>`).join('')}</ul>` : '<p class="hint">Nothing yet.</p>'}
       <form class="rename-row" data-form="cardname" style="margin-top:16px"><input name="n" value="${esc(c.name)}" aria-label="Card name" autocomplete="off" enterkeyhint="done"><button class="btn small ghost">Rename</button></form>
       <div class="foot" style="margin-top:12px"><button type="button" class="btn ghost small" data-act="csrm">Delete card</button></div>`;
   }
+  function fromLine(){
+    const w = cs.from && cards().find(c => c.id===cs.from); if(!w) return '';
+    const have = cardBal(w), take = (toCents(cs.amount)||0) * (cs.id ? 1 : cs.owners.length), left = have-take;
+    return esc(left<0 ? 'Only '+fmtIn(have, w.cur)+' is in '+w.name+'. You can still save.' : w.name+' has '+fmtIn(have, w.cur)+', '+fmtIn(left, w.cur)+' after this.');
+  }
   const csMsg = (m, ok) => { cs.msg = m; cs.ok = !!ok; renderSheet(); };
-  function pushLoad(c, cents, by, date){
+  function pushLoad(c, cents, by, date, from){
     const l = {id:newId(), kind:'load', acct:c.id, amount:cents/100, cur:c.cur, payer:by, date:isDate(date) ? date : ''};
     if(c.cur!==state.currency) l.rate = rateOf(c.cur);
+    if(from && from!==c.id) l.from = from;
     state.extras.push(l);
   }
   function cardSubmit(f, el){
@@ -1190,7 +1206,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       state.people.filter(p => cs.owners.includes(p)).forEach(p => {
         while(used.has((cs.mode+' '+n).toLowerCase())) n++;
         const c = {id:newId(), kind:'card', name:cs.mode+' '+n, mode:cs.mode, payer:p, cur:cs.cur}; used.add(c.name.toLowerCase());
-        state.extras.push(c); if(cents) pushLoad(c, cents, cs.by||p, cs.date);
+        state.extras.push(c); if(cents) pushLoad(c, cents, cs.by||p, cs.date, cs.from);
       });
       persist(); closeSheet(true); return;
     }
@@ -1198,7 +1214,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(f==='load'){
       const cents = toCents(cs.amount); if(!(cents>0)) return csMsg('Type an amount above zero.');
       if(!state.people.includes(cs.by)) return csMsg('Pick who paid for it.');
-      pushLoad(c, cents, cs.by, cs.date); cs.amount = ''; persist(); render(); csMsg('Loaded '+fmtIn(cents, c.cur)+'.', true);
+      pushLoad(c, cents, cs.by, cs.date, cs.from); cs.amount = ''; persist(); render(); csMsg('Loaded '+fmtIn(cents, c.cur)+'.', true);
     } else if(f==='cardname'){
       const n = el.n.value.trim(); if(!n) return;
       c.name = n; persist(); render(); csMsg('');
@@ -1206,7 +1222,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
   }
   function cardAct(act, t){
     const p = t.dataset.p, c = csCard();
-    if(act==='csby') cs.by = p;
+    if(act==='csby'){ cs.by = p; const w = cards().find(x => x.id===cs.from); if(w && w.payer!==p) cs.from = ''; }
+    else if(act==='csfrom'){ const w = cards().find(x => x.id===t.dataset.id); cs.from = w ? w.id : ''; if(w) cs.by = w.payer; }     // a wallet holds its owner's money
     else if(act==='csmode') cs.mode = t.dataset.m;
     else if(act==='csown') cs.owners = cs.owners.includes(p) ? cs.owners.filter(x => x!==p) : [...cs.owners, p];
     else if(!c) return;
@@ -1216,7 +1233,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       const n = spentOn(c).length;
       if(n) return csMsg(n+' expense'+(n>1?'s use':' uses')+' this card. Change or delete '+(n>1?'those':'it')+' first.');
       if(!confirm('Delete '+c.name+' and the money loaded on it?')) return;
-      state.extras = state.extras.filter(x => x.id!==c.id && x.acct!==c.id); persist(); closeSheet(true); return;
+      state.extras = state.extras.filter(x => x.id!==c.id && x.acct!==c.id); state.extras.forEach(x => { if(x.from===c.id) delete x.from; }); persist(); closeSheet(true); return;
     }
     cs.msg = ''; renderSheet();
   }
@@ -1279,7 +1296,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   sheetRoot.addEventListener('input', e => {
     const t = e.target;
     if(t.dataset.sh!==undefined){ form.shares[t.dataset.sh] = t.value; freeOne(t.dataset.sh); refreshShares(); return; }
-    if(t.dataset.cs){ cs[t.dataset.cs] = t.value; return; }
+    if(t.dataset.cs){ cs[t.dataset.cs] = t.value; const el = sheetRoot.querySelector('#fromText'); if(el) el.innerHTML = fromLine(); return; }
     if(sheetMsg && !sheetOk) flashSheet('');
     if(t.dataset.or!==undefined){ form.orders[t.dataset.or] = t.value; refreshOrders(); refreshAcct(); return; }
     if(!t.dataset.ff) return;
@@ -1290,6 +1307,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   });
   sheetRoot.addEventListener('change', e => {
     const t = e.target;
+    if(t.dataset.cs==='cur'){ cs.cur = t.value; cs.from = ''; renderSheet(); return; }
     if(t.dataset.ff==='cur'){ form.cur = t.value; if(cardOf(form) && cardOf(form).cur!==form.cur) form.acct = ''; form.rate = tripRateTxt(form.cur); state.lastCur = t.value; persist(); renderSheet({focus:'[data-ff="amount"]'}); }
   });
   sheetRoot.addEventListener('submit', e => {
@@ -1494,8 +1512,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const byMode = [[H('Payment mode'), H('Amount ('+cur+')'), H('Share of trip')],
       ...modeTotals().map(([m,v]) => [m, N(n(v)), {v:total?+(v/total).toFixed(4):0, s:5}]),
       [B('Total'), NB(n(total))]];
-    const cardRows = [['Card','Owner','Currency','Loaded','Spent','Left'].map(H), ...cardSort(cards()).map(c => [c.name, c.payer, c.cur, N(sumCents(loadsOf(c))/100), N(sumCents(spentOn(c))/100), N(cardBal(c)/100)]),
-      [], ['Date','Card','Loaded by','Amount'].map(H), ...cardSort(cards()).flatMap(c => loadsOf(c).sort(byDate).map(l => [D(l.date), c.name, l.payer, N(l.amount)]))];
+    const cardRows = [['Card','Owner','Currency','Loaded','Spent','Moved to other cards','Left'].map(H), ...cardSort(cards()).map(c => [c.name, c.payer, c.cur, N(sumCents(loadsOf(c))/100), N(sumCents(spentOn(c))/100), N(sumCents(movedOf(c))/100), N(cardBal(c)/100)]),
+      [], ['Date','Card','Loaded by','Amount','Taken from'].map(H), ...cardSort(cards()).flatMap(c => loadsOf(c).sort(byDate).map(l => [D(l.date), c.name, l.payer, N(l.amount), (cards().find(w => w.id===l.from)||{}).name||'']))];
     const matrix = [[H('Expense'), H('Paid by'), H('Amount paid ('+cur+')'), ...people.map(H)],
       ...rows.flatMap(r => [[r.label, r.payer, N(r.amount), ...r.paidCells.map(c=>N(n(c)))],
                             [r.uneven ? 'Divided: '+r.uneven : 'Divided by '+r.n, '', '', ...r.shareCells.map(c=>N(-n(c)))]]),

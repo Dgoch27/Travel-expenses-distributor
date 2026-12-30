@@ -20,6 +20,7 @@ window.TripSync = function(host){
     if(e.kind==='load'){
       const l = {kind:'load', acct:String(e.acct||''), amount:+e.amount, cur:String(e.cur||''), payer:String(e.payer||''), date:String(e.date||''), split:[]};
       if(e.rate) l.rate = +e.rate;
+      if(e.from) l.from = String(e.from);
       return l;
     }
     const r = {cat:String(e.cat||'Other'), desc:String(e.desc||''), amount:+e.amount, cur:String(e.cur||''), payer:String(e.payer||''),
