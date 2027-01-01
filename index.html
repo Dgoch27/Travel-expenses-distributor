@@ -338,7 +338,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <script src="sync.js"></script>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v5.2', APP_DATE = '30 Dec 2026';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v5.3', APP_DATE = '1 Jan 2027';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {extras:[], name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -653,10 +653,10 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const net = o.owes===o.owed ? 'They cancel out, so nobody pays.' : (o.owes>o.owed ? esc(p)+' pays '+esc(q) : esc(q)+' pays '+esc(p))+' '+fmt(diff)+'.';
     return `<div>With ${esc(q)}: ${esc(p)} owes ${fmt(o.owes)}, ${esc(q)} owes ${esc(p)} ${fmt(o.owed)}. ${net}</div>`;
   }
-  // Home list: newest day first. Without any dates it is one plain list.
+  // Home list: newest day first, and the last one added on top within a day. Without any dates it is one plain list.
   function dayGroups(){
-    if(!state.expenses.some(e=>e.date)) return [{items:state.expenses}];
-    const all = days().map(d => ({...d, head:true})), none = all.filter(d => !d.date);
+    if(!state.expenses.some(e=>e.date)) return [{items:[...state.expenses].reverse()}];
+    const all = days().map(d => ({...d, items:[...d.items].reverse(), head:true})), none = all.filter(d => !d.date);
     return [...all.filter(d => d.date).reverse(), ...none];
   }
   function perPersonHtml(){
