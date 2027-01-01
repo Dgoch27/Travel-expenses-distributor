@@ -296,6 +296,10 @@ html.noscroll,html.noscroll body{overflow:hidden}
 .rep[aria-expanded="true"] .chev{transform:translateY(1px) rotate(225deg)}
 .rep-list{margin:0;padding:0 16px 8px;background:var(--paper)}
 .rep-item{cursor:pointer;min-height:48px}
+.rep-cat{min-height:48px}
+.hist .rep-item.sub{padding-left:16px}
+.hist .rep-day{font-weight:700;font-size:13px;color:var(--muted);padding:12px 0 4px}
+.hist .rep-day + .rep-item{border-top:0}
 .rep-item b{text-align:right}
 .rep-item b small{font-weight:400}
 .wallets{margin-top:12px;padding:4px 16px}
@@ -345,7 +349,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <script src="sync.js"></script>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v5.4', APP_DATE = '1 Jan 2027';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v5.5', APP_DATE = '1 Jan 2027';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {extras:[], name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -677,13 +681,28 @@ html.noscroll,html.noscroll body{overflow:hidden}
         ${r.offsets.length ? `<div class="pp-off"><b>Offset</b>${r.offsets.map(o => offsetText(p,o)).join('')}</div>` : ''}
       </div>`; }).join('')}</div>`;
   }
-  // One line of a report. Tap it to see its expenses, tap an expense to edit it.
+  // One line of a report. Tap it for details: a day shows its categories, a category its days, a payment mode its expenses.
   const openReps = new Set();
+  const sumBase = l => l.reduce((n,e) => n+baseCents(e), 0);
+  const latest = l => [...l].sort(byDate).reverse();
+  function repItem(e, hide){
+    const how = (cardOf(e)||{}).name || e.mode;
+    const sub = [hide.date || !e.date ? '' : dayTxt(e.date), hide.cat ? '' : esc(e.cat), 'Paid by '+esc(e.payer), (hide.mode && !cardOf(e)) || !how ? '' : esc(how)].filter(Boolean).join(' &bull; ');
+    return `<li class="rep-item" tabindex="0" role="button" data-act="edit" data-id="${esc(e.id)}"><span>${esc(e.desc||e.cat)}<small>${sub}</small></span><b>${fmt(baseCents(e))}${e.cur!==viewCode() ? `<small>${origTxt(e)}</small>` : ''}</b></li>`;
+  }
+  function repDetail(key, items){
+    if(key.startsWith('m:')) return latest(items).map(e => repItem(e, {mode:true})).join('');
+    if(key.startsWith('c:')){     // by day, newest first, undated last
+      const ds = [...new Set(items.map(e => e.date))].sort((a,b) => !a ? 1 : !b ? -1 : a<b ? 1 : -1);
+      return ds.map(d => { const l = items.filter(e => e.date===d); return `<li class="rep-day"><span>${dayTxt(d)}</span><b>${fmt(sumBase(l))}</b></li>`+[...l].reverse().map(e => repItem(e, {date:true, cat:true})).join(''); }).join('');
+    }
+    const by = [...new Set(items.map(e => e.cat))].map(c => ({c, l:items.filter(e => e.cat===c)})).map(x => ({...x, v:sumBase(x.l)})).sort((a,b) => b.v-a.v);
+    return by.map(({c,l,v}) => { const k = key+'/'+c, open = openReps.has(k); return `<li class="rep rep-cat" tabindex="0" role="button" data-act="rep" data-k="${esc(k)}" aria-expanded="${open}"><span>${esc(c)}</span><b>${fmt(v)}<i class="chev" aria-hidden="true"></i></b></li>`+(open ? [...l].reverse().map(e => repItem(e, {date:true, cat:true}).replace('rep-item"','rep-item sub"')).join('') : ''); }).join('');
+  }
   function repRow(key, label, v, total, items){
-    const open = openReps.has(key), pct = total ? v/total*100 : 0, byDay = key.startsWith('d:');
-    const sub = e => [byDay || !e.date ? '' : dayTxt(e.date), key.startsWith('c:') ? '' : esc(e.cat), 'Paid by '+esc(e.payer), key.startsWith('m:') && !cardOf(e) ? '' : esc((cardOf(e)||{}).name || e.mode || '')].filter(Boolean).join(' &bull; ');
+    const open = openReps.has(key), pct = total ? v/total*100 : 0;
     return `<div class="catrow rep" tabindex="0" role="button" data-act="rep" data-k="${esc(key)}" aria-expanded="${open}"><span>${label} <span class="pct">${Math.round(pct)}%</span></span><b>${fmt(v)}<i class="chev" aria-hidden="true"></i></b><div class="bar" aria-hidden="true"><i style="left:0;width:${pct}%;background:var(--brand)"></i></div></div>
-      ${open ? `<ul class="hist rep-list">${[...items].sort(byDate).reverse().map(e=>`<li class="rep-item" tabindex="0" role="button" data-act="edit" data-id="${esc(e.id)}"><span>${esc(e.desc||e.cat)}<small>${sub(e)}</small></span><b>${fmt(baseCents(e))}${e.cur!==viewCode() ? `<small>${origTxt(e)}</small>` : ''}</b></li>`).join('')}</ul>` : ''}`;
+      ${open ? `<ul class="hist rep-list">${repDetail(key, items)}</ul>` : ''}`;
   }
   const saveTxt = () => saveFailed ? '<span style="color:var(--neg)">Could not save on this phone. Tap Backup below.</span>'
     : (state.people.length || state.expenses.length) ? '<span>'+esc(sync.status() || 'Saved on this phone')+'</span>' : '';
