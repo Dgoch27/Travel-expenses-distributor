@@ -256,6 +256,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 .fold{width:100%;border:0;background:none;color:inherit;font:inherit;text-align:left;padding:4px 0;margin:0;cursor:pointer;min-height:36px}
 .fold[aria-expanded="true"]{margin-bottom:8px}
 .fold[aria-expanded="true"] .chev{transform:translateY(1px) rotate(225deg)}
+.sort-row{align-items:center;margin:0 0 12px}
 .fold-h{display:flex;justify-content:space-between;align-items:center}
 .fold-h h2{margin:0}
 .own-row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;font-size:14px}
@@ -357,7 +358,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <script src="sync.js"></script>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v5.6', APP_DATE = '2 Jan 2027';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v5.7', APP_DATE = '2 Jan 2027';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {extras:[], name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -546,7 +547,12 @@ html.noscroll,html.noscroll body{overflow:hidden}
   // Money moved from this wallet onto other cards.
   const movedOf = c => cards().filter(x => x.id!==c.id).flatMap(loadsOf).filter(l => l.from===c.id && l.cur===c.cur);
   const cardBal = c => sumCents(loadsOf(c)) - sumCents(spentOn(c)) - sumCents(movedOf(c));
-  const cardSort = l => [...l].sort((a,b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
+  // Cards read person first, then type: "Donny EasyCard". The card's own name is added when that alone is not enough.
+  const ownerFirst = c => c.name.toLowerCase().startsWith(c.payer.toLowerCase());     // already named that way by hand
+  const cardWho = c => ownerFirst(c) ? c.name : c.payer+' '+c.mode;
+  const cardLabel = c => cardWho(c)+(!ownerFirst(c) && cards().some(x => x.id!==c.id && x.payer===c.payer && x.mode===c.mode) ? ' ('+c.name+')' : '');
+  let cardsBy = 'person'; try{ if(localStorage.getItem('tripsplit:cardsby')==='wallet') cardsBy = 'wallet'; }catch(_){}     // this phone only
+  const cardSort = l => [...l].sort((a,b) => { const who = state.people.indexOf(a.payer)-state.people.indexOf(b.payer), type = a.mode.localeCompare(b.mode); return (cardsBy==='wallet' ? type || who : who || type) || a.name.localeCompare(b.name, undefined, {numeric:true}); });
   // The money on a card is its owner's. When someone else loads it, the owner owes them that amount.
   const lent = () => cards().flatMap(c => loadsOf(c).filter(l => l.payer!==c.payer).map(l => ({src:l, id:l.id, date:l.date, cat:'Loaded', desc:c.name+' for '+c.payer, amount:l.amount, cur:l.cur, rate:l.rate, payer:l.payer, split:[c.payer], mode:''})));
   const settleItems = () => [...state.expenses, ...lent()];
@@ -778,7 +784,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 `,
       cards: !state.people.length ? '' : `<section>
         <button type="button" class="fold fold-h" data-act="cardsfold" aria-expanded="${!cardsShut}"><h2>Cards &amp; wallets</h2><span class="un-out">${cardsShut ? cards().length : ''}<i class="chev" aria-hidden="true"></i></span></button>
-        ${cardsShut && cards().length ? '' : cards().length ? `<p class="hint">Money left on each card. Tap one to load it or see where it went.</p><ul class="hist card wallets">${cardSort(cards()).map(c=>{ const b = cardBal(c); return `<li tabindex="0" role="button" data-act="card" data-id="${esc(c.id)}"><span><b class="wn">${esc(c.name)}</b> <span class="wo">${esc(c.payer)}</span></span><b class="${b<0?'neg':''}">${fmtIn(b, c.cur)}</b></li>`; }).join('')}</ul>` : '<p class="hint">Track the money loaded on each EasyCard or wallet, and what is left on it.</p>'}
+        ${cardsShut && cards().length ? '' : cards().length ? `<p class="hint">Money left on each card. Tap one to load it or see where it went.</p>${cards().length>1 ? `<div class="pick sort-row" role="group" aria-label="Sort cards"><span class="un-out">Sort by</span>${[['person','Name'],['wallet','Wallet']].map(([k,t]) => `<button type="button" class="chip" data-act="cardsby" data-v="${k}" aria-pressed="${cardsBy===k}">${t}</button>`).join('')}</div>` : ''}<ul class="hist card wallets">${cardSort(cards()).map(c=>{ const b = cardBal(c); return `<li tabindex="0" role="button" data-act="card" data-id="${esc(c.id)}"><span><b class="wn">${esc(cardWho(c))}</b>${ownerFirst(c) ? '' : ` <span class="wo">${esc(c.name)}</span>`}</span><b class="${b<0?'neg':''}">${fmtIn(b, c.cur)}</b></li>`; }).join('')}</ul>` : '<p class="hint">Track the money loaded on each EasyCard or wallet, and what is left on it.</p>'}
         <div class="foot" style="margin-top:12px"><button class="btn ghost small" data-act="newcard">Add card / wallet</button></div>
       </section>`,
       cats: `      ${catRows.length?`<section>
@@ -976,6 +982,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     else if(act==='newcard') openCard();
     else if(act==='rename-person'){ renaming = p; renameDraft = p; peopleMsg = ''; render(); focusRename(); }
     else if(act==='rename-cancel'){ renaming = null; peopleMsg = ''; render(); }
+    else if(act==='cardsby'){ cardsBy = t.dataset.v; try{ localStorage.setItem('tripsplit:cardsby', cardsBy); }catch(_){} render(); }
     else if(act==='cardsfold'){ cardsShut = !cardsShut; try{ localStorage.setItem('tripsplit:cards', cardsShut ? 'shut' : 'open'); }catch(_){} render(); }
     else if(act==='rep'){ const k = t.dataset.k; openReps.has(k) ? openReps.delete(k) : openReps.add(k); render(); const n = [...app.querySelectorAll('.rep')].find(x => x.dataset.k===k); if(n) n.focus({preventScroll:true}); }
     else if(act==='row'){ openRows.has(p)?openRows.delete(p):openRows.add(p); render(); }
@@ -1098,7 +1105,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
         <div class="sec s1">
           <div class="sec-head"><span class="sec-num">3</span><span class="sec-title">Payment mode</span><span class="sec-hint">optional</span></div>
           <div class="pick">${modes().map(m=>`<button type="button" class="chip" data-act="smode" data-m="${esc(m)}" aria-pressed="${m===form.mode && !form.acct}">${esc(m)}</button>`).join('')}<button type="button" class="chip" data-act="smode" data-m="__new" aria-pressed="${form.mode==='__new'}">+ New</button></div>
-          ${form.each ? `<div id="ownRows" style="margin-top:12px">${ownRows()}</div>` : cards().length ? `<div class="un-fill" style="margin-top:12px">Or pay with a card, using its owner's money:</div><div class="pick" style="margin-top:8px">${cardSort(cards()).map(c=>`<button type="button" class="chip" data-act="sacct" data-id="${esc(c.id)}" aria-pressed="${c.id===form.acct}">${esc(c.name)} &bull; ${esc(c.payer)}</button>`).join('')}</div><div class="un-out" id="acctText" style="margin-top:8px" role="status">${acctLine()}</div>` : ''}
+          ${form.each ? `<div id="ownRows" style="margin-top:12px">${ownRows()}</div>` : cards().length ? `<div class="un-fill" style="margin-top:12px">Or pay with a card, using its owner's money:</div><div class="pick" style="margin-top:8px">${cardSort(cards()).map(c=>`<button type="button" class="chip" data-act="sacct" data-id="${esc(c.id)}" aria-pressed="${c.id===form.acct}">${esc(cardLabel(c))}</button>`).join('')}</div><div class="un-out" id="acctText" style="margin-top:8px" role="status">${acctLine()}</div>` : ''}
           ${form.mode==='__new' ? `<input class="sh-in" data-ff="modeNew" value="${esc(form.modeNew)}" placeholder="Maya, debit card, LINE Pay" autocomplete="off" aria-label="New payment mode name">` : ''}
         </div>
         ${form.each ? '' : `<div class="sec s3">
@@ -1197,11 +1204,11 @@ html.noscroll,html.noscroll body{overflow:hidden}
     renderSheet({animate:!was});
   }
   const csCard = () => cs && cs.id ? cards().find(c => c.id===cs.id) : null;
-  const cardTitle = () => cs.id ? (csCard()||{name:'Card'}).name : 'Add card / wallet';
+  const cardTitle = () => cs.id ? (csCard() ? cardLabel(csCard()) : 'Card') : 'Add card / wallet';
   function cardHtml(){
     const byChips = (list, first) => `<div class="pick">${first}${list.map(p=>`<button type="button" class="chip" data-act="csby" data-p="${esc(p)}" aria-pressed="${cs.by===p}">${esc(p)}</button>`).join('')}</div>`;
     const src = cardSort(cards()).filter(w => w.id!==cs.id && w.mode!=='EasyCard' && w.cur===(cs.id ? (csCard()||{}).cur : cs.cur));
-    const fromHtml = src.length ? `<div class="un-fill" style="margin:12px 0 8px">Taken from a wallet? That wallet goes down by the same amount.</div><div class="pick"><button type="button" class="chip" data-act="csfrom" data-id="" aria-pressed="${!cs.from}">No</button>${src.map(w=>`<button type="button" class="chip" data-act="csfrom" data-id="${esc(w.id)}" aria-pressed="${cs.from===w.id}">${esc(w.name)} &bull; ${esc(w.payer)}</button>`).join('')}</div><div class="un-out" id="fromText" style="margin-top:8px" role="status">${fromLine()}</div>` : '';
+    const fromHtml = src.length ? `<div class="un-fill" style="margin:12px 0 8px">Taken from a wallet? That wallet goes down by the same amount.</div><div class="pick"><button type="button" class="chip" data-act="csfrom" data-id="" aria-pressed="${!cs.from}">No</button>${src.map(w=>`<button type="button" class="chip" data-act="csfrom" data-id="${esc(w.id)}" aria-pressed="${cs.from===w.id}">${esc(cardLabel(w))}</button>`).join('')}</div><div class="un-out" id="fromText" style="margin-top:8px" role="status">${fromLine()}</div>` : '';
     const msg = `<div class="msg${cs.ok?' ok':''}" role="status">${esc(cs.msg)}</div>`;
     if(!cs.id) return `<form class="sheet-form" data-form="newcard">
         <div class="sec s1"><div class="sec-head"><span class="sec-title">Type</span></div>
@@ -1228,14 +1235,14 @@ html.noscroll,html.noscroll body{overflow:hidden}
         ${fromHtml}
         <div class="sheet-actions" style="margin-top:12px"><button class="btn">Load</button></div>` : ''}</div></form>${msg}
       <h3 class="h3">History</h3>
-      ${hist.length ? `<ul class="hist">${hist.map(h=>`<li><span>${h.load ? 'Loaded by '+esc(h.payer)+(cards().some(w=>w.id===h.from) ? ' from '+esc(cards().find(w=>w.id===h.from).name) : '') : h.moved ? 'Loaded '+esc((cardOf(h)||{}).name) : esc(title(h))}<small>${dayTxt(h.date)}</small></span><b class="${h.load?'pos':''}">${h.load?'+':'−'}${fmtIn(Math.round(h.amount*100), c.cur)}</b>${h.load||h.moved?`<button type="button" class="x" data-act="csdel" data-id="${esc(h.id)}" aria-label="Delete this load">×</button>`:''}</li>`).join('')}</ul>` : '<p class="hint">Nothing yet.</p>'}
+      ${hist.length ? `<ul class="hist">${hist.map(h=>`<li><span>${h.load ? 'Loaded by '+esc(h.payer)+(cards().some(w=>w.id===h.from) ? ' from '+esc(cardLabel(cards().find(w=>w.id===h.from))) : '') : h.moved ? 'Loaded '+esc(cardOf(h) ? cardLabel(cardOf(h)) : 'a card') : esc(title(h))}<small>${dayTxt(h.date)}</small></span><b class="${h.load?'pos':''}">${h.load?'+':'−'}${fmtIn(Math.round(h.amount*100), c.cur)}</b>${h.load||h.moved?`<button type="button" class="x" data-act="csdel" data-id="${esc(h.id)}" aria-label="Delete this load">×</button>`:''}</li>`).join('')}</ul>` : '<p class="hint">Nothing yet.</p>'}
       <form class="rename-row" data-form="cardname" style="margin-top:16px"><input name="n" value="${esc(c.name)}" aria-label="Card name" autocomplete="off" enterkeyhint="done"><button class="btn small ghost">Rename</button></form>
       <div class="foot" style="margin-top:12px"><button type="button" class="btn ghost small" data-act="csrm">Delete card</button></div>`;
   }
   function fromLine(){
     const w = cs.from && cards().find(c => c.id===cs.from); if(!w) return '';
     const have = cardBal(w), take = (toCents(cs.amount)||0) * (cs.id ? 1 : cs.owners.length), left = have-take;
-    return esc(left<0 ? 'Only '+fmtIn(have, w.cur)+' is in '+w.name+'. You can still save.' : w.name+' has '+fmtIn(have, w.cur)+', '+fmtIn(left, w.cur)+' after this.');
+    return esc(left<0 ? 'Only '+fmtIn(have, w.cur)+' is in '+cardLabel(w)+'. You can still save.' : cardLabel(w)+' has '+fmtIn(have, w.cur)+', '+fmtIn(left, w.cur)+' after this.');
   }
   const csMsg = (m, ok) => { cs.msg = m; cs.ok = !!ok; renderSheet(); };
   function pushLoad(c, cents, by, date, from){
@@ -1280,7 +1287,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     else if(act==='csrm'){
       const n = spentOn(c).length;
       if(n) return csMsg(n+' expense'+(n>1?'s use':' uses')+' this card. Change or delete '+(n>1?'those':'it')+' first.');
-      if(!confirm('Delete '+c.name+' and the money loaded on it?')) return;
+      if(!confirm('Delete '+cardLabel(c)+' and the money loaded on it?')) return;
       state.extras = state.extras.filter(x => x.id!==c.id && x.acct!==c.id); state.extras.forEach(x => { if(x.from===c.id) delete x.from; }); persist(); closeSheet(true); return;
     }
     cs.msg = ''; renderSheet();
