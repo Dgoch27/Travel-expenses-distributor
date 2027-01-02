@@ -253,6 +253,14 @@ html.noscroll,html.noscroll body{overflow:hidden}
 .sec-num{flex:none;width:22px;height:22px;border-radius:50%;background:var(--sc);color:var(--son);display:grid;place-items:center;font-size:12px;font-weight:800}
 .sec-title{font-weight:700;font-size:14px}
 .sec-hint{margin-left:auto;font-size:12px;color:var(--muted)}
+.fold{width:100%;border:0;background:none;color:inherit;font:inherit;text-align:left;padding:4px 0;margin:0;cursor:pointer;min-height:36px}
+.fold[aria-expanded="true"]{margin-bottom:8px}
+.fold[aria-expanded="true"] .chev{transform:translateY(1px) rotate(225deg)}
+.fold-h{display:flex;justify-content:space-between;align-items:center}
+.fold-h h2{margin:0}
+.own-row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;font-size:14px}
+.own-row .un-out{text-align:right}
+.own-pick{margin:2px 0 8px}
 .sec-links{margin-left:auto;display:flex;gap:10px}
 .sec .linkbtn{color:var(--sc);font-weight:700}
 .sec .pick{margin-top:0;gap:6px}
@@ -349,7 +357,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
 <script src="sync.js"></script>
 <script id="app-script">
 (function(){
-  const APP_VERSION = 'v5.5', APP_DATE = '1 Jan 2027';   // keep in step with CACHE in sw.js
+  const APP_VERSION = 'v5.6', APP_DATE = '2 Jan 2027';   // keep in step with CACHE in sw.js
   const STORE_KEY = 'tripsplit:v1';
   const DEFAULT_STATE = {extras:[], name:'Trip expenses', currency:'PHP', rates:{TWD:1.9}, view:'PHP', people:[], expenses:[]};
   const LEGACY = {airfare:'Flights',flight:'Flights',flights:'Flights',hotel:'Hotel',food:'Food',taxi:'Transport'};
@@ -488,7 +496,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   let editingId = null, openRows = new Set(), peopleMsg = '';
   let form = blankForm();
 
-  function blankForm(){ const f = {date: today(), cat: state.lastCat || 'Food', catNew:'', desc:'', amount:'', cur: (state.lastCur && (state.lastCur===state.currency || state.rates[state.lastCur])) ? state.lastCur : state.currency, payer: state.people.includes(state.lastPayer) ? state.lastPayer : (state.people[0] || ''), uneven:false, shares:{}, active:'', mode: modes().includes(state.lastMode) ? state.lastMode : '', modeNew:'', acct:'', order:false, orders:{}, rest:'', split:[...state.people]}; f.rate = tripRateTxt(f.cur); return f; }
+  function blankForm(){ const f = {date: today(), cat: state.lastCat || 'Food', catNew:'', desc:'', amount:'', cur: (state.lastCur && (state.lastCur===state.currency || state.rates[state.lastCur])) ? state.lastCur : state.currency, payer: state.people.includes(state.lastPayer) ? state.lastPayer : (state.people[0] || ''), uneven:false, shares:{}, active:'', mode: modes().includes(state.lastMode) ? state.lastMode : '', modeNew:'', acct:'', order:false, orders:{}, rest:'', each:false, who:[], pick:{}, auto:true, split:[]}; f.split = f.payer ? [f.payer] : []; f.rate = tripRateTxt(f.cur); return f; }
   function tripRateTxt(c){ return c===state.currency || !state.rates[c] ? '' : String(+(+state.rates[c]).toPrecision(6)); }
   const app = document.getElementById('app');
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -699,6 +707,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const by = [...new Set(items.map(e => e.cat))].map(c => ({c, l:items.filter(e => e.cat===c)})).map(x => ({...x, v:sumBase(x.l)})).sort((a,b) => b.v-a.v);
     return by.map(({c,l,v}) => { const k = key+'/'+c, open = openReps.has(k); return `<li class="rep rep-cat" tabindex="0" role="button" data-act="rep" data-k="${esc(k)}" aria-expanded="${open}"><span>${esc(c)}</span><b>${fmt(v)}<i class="chev" aria-hidden="true"></i></b></li>`+(open ? [...l].reverse().map(e => repItem(e, {date:true, cat:true}).replace('rep-item"','rep-item sub"')).join('') : ''); }).join('');
   }
+  let cardsShut = false; try{ cardsShut = localStorage.getItem('tripsplit:cards')==='shut'; }catch(_){}     // this phone only
   function repRow(key, label, v, total, items){
     const open = openReps.has(key), pct = total ? v/total*100 : 0;
     return `<div class="catrow rep" tabindex="0" role="button" data-act="rep" data-k="${esc(key)}" aria-expanded="${open}"><span>${label} <span class="pct">${Math.round(pct)}%</span></span><b>${fmt(v)}<i class="chev" aria-hidden="true"></i></b><div class="bar" aria-hidden="true"><i style="left:0;width:${pct}%;background:var(--brand)"></i></div></div>
@@ -768,8 +777,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
 
 `,
       cards: !state.people.length ? '' : `<section>
-        <h2>Cards &amp; wallets</h2>
-        ${cards().length ? `<p class="hint">Money left on each card. Tap one to load it or see where it went.</p><ul class="hist card wallets">${cardSort(cards()).map(c=>{ const b = cardBal(c); return `<li tabindex="0" role="button" data-act="card" data-id="${esc(c.id)}"><span><b class="wn">${esc(c.name)}</b> <span class="wo">${esc(c.payer)}</span></span><b class="${b<0?'neg':''}">${fmtIn(b, c.cur)}</b></li>`; }).join('')}</ul>` : '<p class="hint">Track the money loaded on each EasyCard or wallet, and what is left on it.</p>'}
+        <button type="button" class="fold fold-h" data-act="cardsfold" aria-expanded="${!cardsShut}"><h2>Cards &amp; wallets</h2><span class="un-out">${cardsShut ? cards().length : ''}<i class="chev" aria-hidden="true"></i></span></button>
+        ${cardsShut && cards().length ? '' : cards().length ? `<p class="hint">Money left on each card. Tap one to load it or see where it went.</p><ul class="hist card wallets">${cardSort(cards()).map(c=>{ const b = cardBal(c); return `<li tabindex="0" role="button" data-act="card" data-id="${esc(c.id)}"><span><b class="wn">${esc(c.name)}</b> <span class="wo">${esc(c.payer)}</span></span><b class="${b<0?'neg':''}">${fmtIn(b, c.cur)}</b></li>`; }).join('')}</ul>` : '<p class="hint">Track the money loaded on each EasyCard or wallet, and what is left on it.</p>'}
         <div class="foot" style="margin-top:12px"><button class="btn ghost small" data-act="newcard">Add card / wallet</button></div>
       </section>`,
       cats: `      ${catRows.length?`<section>
@@ -903,8 +912,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
   }
   function eachText(){
     const amt = toCents(form.amount), n = form.split.length;
-    if(!(amt>0) || !n || form.uneven || form.order) return '';
-    let t = fmtIn(Math.round(amt/n), form.cur)+' each';
+    if(form.each) return amt>0 && form.who.length ? fmtIn(amt, form.cur)+' &times; '+form.who.length+' = '+fmtIn(amt*form.who.length, form.cur) : 'Type the amount for one person.';    if(!(amt>0) || !n || form.uneven || form.order) return '';
+    let t = n===1 ? 'Only for '+esc(form.split[0]) : fmtIn(Math.round(amt/n), form.cur)+' each';
     if(form.cur!==state.currency && formRate()>0) t += ' (≈ '+fmtIn(Math.round(amt*formRate()/n), state.currency)+')';
     return t;
   }
@@ -943,8 +952,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       if(!name) return;
       if(state.people.some(p=>p.toLowerCase()===name.toLowerCase())){ peopleMsg = name+' is already on the list.'; render(); return; }
       state.people.push(name);
-      if(!editingId) form.split.push(name);
-      if(!form.payer) form.payer = name;
+      if(!form.payer) setPayer(name);
       persist(); render();
       const inp = app.querySelector('.add-person input'); if(inp) inp.focus();
     }
@@ -960,7 +968,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       if(n){ peopleMsg = p+' is in '+n+' expense'+(n>1?'s':'')+'. Edit or delete those first.'; render(); return; }
       if(state.extras.some(x=>x.payer===p)){ peopleMsg = p+' has a card or loaded one. Delete that first.'; render(); return; }
       state.people = state.people.filter(x=>x!==p); form.split = form.split.filter(x=>x!==p); if(state.lastPayer===p) delete state.lastPayer;
-      if(form.payer===p) form.payer = state.people[0]||''; peopleMsg=''; persist(); render();
+      if(form.payer===p) setPayer(state.people[0]||''); peopleMsg=''; persist(); render();
     }
     else if(act==='edit' && !readOnly) openSheet(t.dataset.id);
     else if(act==='add') openSheet();
@@ -968,6 +976,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     else if(act==='newcard') openCard();
     else if(act==='rename-person'){ renaming = p; renameDraft = p; peopleMsg = ''; render(); focusRename(); }
     else if(act==='rename-cancel'){ renaming = null; peopleMsg = ''; render(); }
+    else if(act==='cardsfold'){ cardsShut = !cardsShut; try{ localStorage.setItem('tripsplit:cards', cardsShut ? 'shut' : 'open'); }catch(_){} render(); }
     else if(act==='rep'){ const k = t.dataset.k; openReps.has(k) ? openReps.delete(k) : openReps.add(k); render(); const n = [...app.querySelectorAll('.rep')].find(x => x.dataset.k===k); if(n) n.focus({preventScroll:true}); }
     else if(act==='row'){ openRows.has(p)?openRows.delete(p):openRows.add(p); render(); }
     else if(act==='clear'){
@@ -1082,26 +1091,28 @@ html.noscroll,html.noscroll body{overflow:hidden}
           <input class="sh-in" data-ff="desc" value="${esc(form.desc)}" placeholder="Details, optional (Din Tai Fung)" autocomplete="off" aria-label="Details">
         </div>
         <div class="sec s2">
-          <div class="sec-head"><span class="sec-num">2</span><span class="sec-title">Paid by</span><span class="sec-hint">pick one</span></div>
-          <div class="pick">${state.people.map(p=>`<button type="button" class="chip" data-act="spayer" data-p="${esc(p)}" aria-pressed="${p===form.payer}">${esc(p)}</button>`).join('')}</div>
+          <div class="sec-head"><span class="sec-num">2</span><span class="sec-title">Paid by</span>${editingId || state.people.length<2 ? '<span class="sec-hint">pick one</span>' : `<span class="sec-links"><button type="button" class="linkbtn" data-act="seach" aria-pressed="${form.each}">${form.each ? 'Back to one payer' : 'Each pays their own'}</button></span>`}</div>
+          ${form.each ? '<div class="un-fill" style="margin-bottom:8px">Saves one expense for each person, like a bus fare. Tap a name to leave them out.</div>' : ''}
+          <div class="pick">${state.people.map(p=>`<button type="button" class="chip" data-act="spayer" data-p="${esc(p)}" aria-pressed="${form.each ? form.who.includes(p) : p===form.payer}">${esc(p)}</button>`).join('')}</div>
         </div>
         <div class="sec s1">
           <div class="sec-head"><span class="sec-num">3</span><span class="sec-title">Payment mode</span><span class="sec-hint">optional</span></div>
           <div class="pick">${modes().map(m=>`<button type="button" class="chip" data-act="smode" data-m="${esc(m)}" aria-pressed="${m===form.mode && !form.acct}">${esc(m)}</button>`).join('')}<button type="button" class="chip" data-act="smode" data-m="__new" aria-pressed="${form.mode==='__new'}">+ New</button></div>
-          ${cards().length ? `<div class="un-fill" style="margin-top:12px">Or pay with a card, using its owner's money:</div><div class="pick" style="margin-top:8px">${cardSort(cards()).map(c=>`<button type="button" class="chip" data-act="sacct" data-id="${esc(c.id)}" aria-pressed="${c.id===form.acct}">${esc(c.name)} &bull; ${esc(c.payer)}</button>`).join('')}</div><div class="un-out" id="acctText" style="margin-top:8px" role="status">${acctLine()}</div>` : ''}
+          ${form.each ? `<div id="ownRows" style="margin-top:12px">${ownRows()}</div>` : cards().length ? `<div class="un-fill" style="margin-top:12px">Or pay with a card, using its owner's money:</div><div class="pick" style="margin-top:8px">${cardSort(cards()).map(c=>`<button type="button" class="chip" data-act="sacct" data-id="${esc(c.id)}" aria-pressed="${c.id===form.acct}">${esc(c.name)} &bull; ${esc(c.payer)}</button>`).join('')}</div><div class="un-out" id="acctText" style="margin-top:8px" role="status">${acctLine()}</div>` : ''}
           ${form.mode==='__new' ? `<input class="sh-in" data-ff="modeNew" value="${esc(form.modeNew)}" placeholder="Maya, debit card, LINE Pay" autocomplete="off" aria-label="New payment mode name">` : ''}
         </div>
-        <div class="sec s3">
+        ${form.each ? '' : `<div class="sec s3">
           <div class="sec-head"><span class="sec-num">4</span><span class="sec-title">Split among</span><span class="sec-links"><button type="button" class="linkbtn" data-act="all">Everyone</button> <button type="button" class="linkbtn" data-act="none">Clear</button></span></div>
           <div class="pick">${state.people.map(p=>`<button type="button" class="chip" data-act="toggle" data-p="${esc(p)}" aria-pressed="${form.split.includes(p)}">${esc(p)}</button>`).join('')}</div>
+          ${form.auto && state.people.length>1 ? `<div class="un-fill" style="margin-top:8px">Only ${esc(form.payer)} for now. Tap names to add them, or Everyone.</div>` : ''}
           <div class="pick" style="margin-top:12px" role="group" aria-label="How to split"><button type="button" class="chip" data-act="seven" aria-pressed="${!form.uneven && !form.order}">Equally</button><button type="button" class="chip" data-act="suneven" aria-pressed="${form.uneven}">By fraction or %</button><button type="button" class="chip" data-act="sorder" aria-pressed="${form.order}">By order</button></div>
           ${form.order ? orderHtml() : form.uneven ? unevenHtml() : ''}
-        </div>
+        </div>`}
         <div class="sheet-foot">
           <div class="msg${sheetOk?' ok':''}" id="formMsg" role="status">${esc(sheetMsg)}</div>
           <div class="sheet-actions">
-            ${editingId ? `<button type="button" class="btn ghost" data-act="del-exp">Delete</button><button class="btn">Update</button>`
-                        : `<button type="button" class="btn ghost" data-act="save-more">Save &amp; add another</button><button class="btn">Save</button>`}
+            ${editingId ? `<button type="button" class="btn ghost" data-act="del-exp">Delete</button><button type="button" class="btn ghost" data-act="dup">Duplicate</button><button class="btn">Update</button>`
+                        : `<button type="button" class="btn ghost" data-act="save-more">Save &amp; add another</button><button class="btn">${form.each && form.who.length ? 'Save '+form.who.length : 'Save'}</button>`}
           </div>
         </div>
       </form>`;
@@ -1168,7 +1179,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const old = editingId && state.expenses.find(e => e.id===editingId && e.acct===c.id && e.cur===c.cur), have = cardBal(c) + (old ? Math.round(old.amount*100) : 0), left = have - formCents();
     return esc(left<0 ? 'Only '+fmtIn(have, c.cur)+' is on this card. You can still save, then load it.' : fmtIn(have, c.cur)+' on this card, '+fmtIn(left, c.cur)+' after this.');
   }
-  function refreshAcct(){ const el = sheetRoot.querySelector('#acctText'); if(el) el.innerHTML = acctLine(); }
+  function refreshAcct(){ const el = sheetRoot.querySelector('#acctText'); if(el) el.innerHTML = acctLine(); const ow = sheetRoot.querySelector('#ownRows'); if(ow) ow.innerHTML = ownRows(); }
 
   // ---- card sheets: add cards, load one, see its history
   function openCard(id){
@@ -1177,7 +1188,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
       : {mode:'EasyCard', cur:tw, owners:state.people.filter(p => !cards().some(c => c.payer===p)), amount:'', by:'', date:today(), msg:''};
     cs.from = '';
     if(id){     // start with the owner's own cash, when it is tracked
-      const c = cards().find(x => x.id===id), w = c && c.mode!=='Cash' && cardSort(cards()).find(x => x.mode==='Cash' && x.payer===c.payer && x.cur===c.cur); if(w) cs.from = w.id;
+      const c = cards().find(x => x.id===id); cs.load = !!c && !loadsOf(c).length;     // open only while the card has never been loaded
+      const w = c && c.mode!=='Cash' && cardSort(cards()).find(x => x.mode==='Cash' && x.payer===c.payer && x.cur===c.cur); if(w) cs.from = w.id;
     }
     if(!id && !cs.owners.length) cs.owners = [...state.people];
     const was = sheetOpen; sheetOpen = true; sheetPeopleStep = false; editingId = null;
@@ -1207,14 +1219,14 @@ html.noscroll,html.noscroll body{overflow:hidden}
     const b = cardBal(c), hist = [...loadsOf(c).map(l => ({...l, load:true})), ...movedOf(c).map(l => ({...l, moved:true})), ...spentOn(c)].sort((x,y) => x.date===y.date ? (x.id<y.id ? 1 : -1) : x.date<y.date ? 1 : -1);
     return `<div class="card-bal ${b<0?'neg':''}">${fmtIn(b, c.cur)}</div>
       <p class="hint">Left on ${esc(c.payer)}'s card. Loaded ${fmtIn(sumCents(loadsOf(c)), c.cur)}, spent ${fmtIn(sumCents(spentOn(c)), c.cur)}${movedOf(c).length ? ', moved to other cards '+fmtIn(sumCents(movedOf(c)), c.cur) : ''}.</p>
-      <form class="sheet-form" data-form="load"><div class="sec s2"><div class="sec-head"><span class="sec-title">Load money</span><span class="sec-hint">${esc(c.cur)}</span></div>
+      <div class="foot" style="margin:14px 0"><button type="button" class="btn" data-act="csuse">Add expense with this card</button></div>
+      <form class="sheet-form" data-form="load"><div class="sec s2"><button type="button" class="sec-head fold" data-act="csload" aria-expanded="${!!cs.load}"><span class="sec-title">Load money</span><span class="sec-hint">${esc(c.cur)}<i class="chev" aria-hidden="true"></i></span></button>${cs.load ? `
         <input class="sh-in" data-cs="amount" value="${esc(cs.amount)}" inputmode="decimal" placeholder="500" autocomplete="off" enterkeyhint="done" aria-label="Amount to load">
         <label class="date-row"><span>Date</span><input type="date" data-cs="date" value="${esc(cs.date)}"></label>
         <div class="un-fill" style="margin:12px 0 8px">Who paid for it? If it isn't ${esc(c.payer)}, ${esc(c.payer)} will owe them this amount.</div>
         ${byChips(state.people, '')}
         ${fromHtml}
-        <div class="sheet-actions" style="margin-top:12px"><button class="btn">Load</button></div>${msg}</div></form>
-      <div class="foot" style="margin-top:14px"><button type="button" class="btn ghost small" data-act="csuse">Add expense with this card</button></div>
+        <div class="sheet-actions" style="margin-top:12px"><button class="btn">Load</button></div>` : ''}</div></form>${msg}
       <h3 class="h3">History</h3>
       ${hist.length ? `<ul class="hist">${hist.map(h=>`<li><span>${h.load ? 'Loaded by '+esc(h.payer)+(cards().some(w=>w.id===h.from) ? ' from '+esc(cards().find(w=>w.id===h.from).name) : '') : h.moved ? 'Loaded '+esc((cardOf(h)||{}).name) : esc(title(h))}<small>${dayTxt(h.date)}</small></span><b class="${h.load?'pos':''}">${h.load?'+':'−'}${fmtIn(Math.round(h.amount*100), c.cur)}</b>${h.load||h.moved?`<button type="button" class="x" data-act="csdel" data-id="${esc(h.id)}" aria-label="Delete this load">×</button>`:''}</li>`).join('')}</ul>` : '<p class="hint">Nothing yet.</p>'}
       <form class="rename-row" data-form="cardname" style="margin-top:16px"><input name="n" value="${esc(c.name)}" aria-label="Card name" autocomplete="off" enterkeyhint="done"><button class="btn small ghost">Rename</button></form>
@@ -1263,6 +1275,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
     else if(act==='csown') cs.owners = cs.owners.includes(p) ? cs.owners.filter(x => x!==p) : [...cs.owners, p];
     else if(!c) return;
     else if(act==='csdel'){ if(!confirm('Delete this load?')) return; state.extras = state.extras.filter(x => x.id!==t.dataset.id); persist(); render(); }
+    else if(act==='csload') cs.load = !cs.load;
     else if(act==='csuse'){ cs = null; openSheet(); useCard(c); renderSheet({focus:'[data-ff="amount"]'}); return; }
     else if(act==='csrm'){
       const n = spentOn(c).length;
@@ -1273,8 +1286,24 @@ html.noscroll,html.noscroll body{overflow:hidden}
     cs.msg = ''; renderSheet();
   }
   // Paying with a card uses its owner's money and its currency.
+  // A new expense is for whoever pays, until the list of people is changed.
+  function setPayer(p){ form.payer = p; if(form.auto) form.split = p ? [p] : []; }
+  // "Each pays their own": the card of this payment mode each person uses. The one used last comes first.
+  const ownCards = p => cardSort(cards()).filter(c => c.payer===p && c.mode===form.mode && c.cur===form.cur);
+  function ownCard(p){
+    const l = ownCards(p); if(l.length<2) return l[0];
+    return l.find(c => c.id===form.pick[p]) || l.find(c => c.id===([...state.expenses].reverse().find(e => l.some(k => k.id===e.acct))||{}).acct) || l[0];
+  }
+  function eachCur(){     // cards of this mode may all be in the other currency
+    const l = cards().filter(c => c.mode===form.mode); if(l.length && !l.some(c => c.cur===form.cur)){ form.cur = l[0].cur; form.rate = tripRateTxt(form.cur); }
+  }
+  function ownRow(p){
+    const l = ownCards(p), c = ownCard(p), left = c ? cardBal(c)-formCents() : 0;
+    return `<div class="own-row"><span>${esc(p)}</span><span class="un-out">${c ? esc(c.name)+', '+(left<0 ? 'only '+fmtIn(cardBal(c), c.cur)+' on it' : fmtIn(left, c.cur)+' after') : form.mode && form.mode!=='__new' ? 'No '+esc(form.mode)+' wallet' : 'No payment mode'}</span></div>${l.length>1 ? `<div class="pick own-pick">${l.map(k => `<button type="button" class="chip" data-act="spick" data-p="${esc(p)}" data-id="${esc(k.id)}" aria-pressed="${k.id===c.id}">${esc(k.name)}</button>`).join('')}</div>` : ''}`;
+  }
+  const ownRows = () => state.people.filter(p => form.who.includes(p)).map(ownRow).join('');
   function useCard(c){
-    form.acct = c.id; form.mode = c.mode; form.modeNew = ''; form.payer = c.payer;
+    form.acct = c.id; form.mode = c.mode; form.modeNew = ''; setPayer(c.payer);
     if(form.cur!==c.cur){ form.cur = c.cur; form.rate = tripRateTxt(c.cur); }
   }
   function refreshShares(){
@@ -1291,7 +1320,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
   sheetRoot.addEventListener('focusin', e => { if(e.target.dataset.sh!==undefined){ form.active = e.target.dataset.sh; refreshShares(); } });
   function flashSheet(text, ok){ sheetMsg = text; sheetOk = !!ok; const el = sheetRoot.querySelector('#formMsg'); if(el){ el.textContent = text; el.classList.toggle('ok', !!ok); } }
   function saveExpense(more){
-    const split0 = splitNow(), ord = form.order && split0.length ? orderNow() : null;
+    const each = form.each && !editingId, split0 = each ? state.people.filter(p => form.who.includes(p)) : splitNow(), ord = form.order && split0.length ? orderNow() : null;
     if(ord && ord.err) return flashSheet(orderLine(ord));
     const amt = ord ? ord.total : toCents(form.amount);
     let cat = form.cat==='__new' ? (form.catNew||'').trim() : form.cat;
@@ -1299,8 +1328,9 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(!cat) return flashSheet('Name the new category, or pick one from the list.');
     let mode = form.mode==='__new' ? (form.modeNew||'').trim() : form.mode;
     if(form.mode==='__new' && !mode) return flashSheet('Name the new payment mode, or pick one from the list.');
-    if(!state.people.includes(form.payer)) return flashSheet('Pick who paid.');
-    if(!splitNow().length) return flashSheet('Pick at least one person to share it.');
+    if(each && !split0.length) return flashSheet('Pick at least one person who paid.');
+    if(!each && !state.people.includes(form.payer)) return flashSheet('Pick who paid.');
+    if(!split0.length) return flashSheet('Pick at least one person to share it.');
     cat = cats().find(c=>c.toLowerCase()===cat.toLowerCase()) || (cat.charAt(0).toUpperCase()+cat.slice(1));
     const rate = formRate(); if(!(rate>0)) return flashSheet('Type an exchange rate above zero, or leave it blank to use the trip rate.');
     const split = ord ? split0.filter(p => ord.out[p]>0) : split0; let given = null;
@@ -1315,17 +1345,19 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(form.cur!==state.currency && String(form.rate||'').trim()) data.rate = rate;
     if(given){ data.shares = given; if(!ord) state.lastShares = {...given}; }
     if(ord){ data.orders = {}; split.forEach(p => { if(parseOrder(form.orders[p])>0) data.orders[p] = String(form.orders[p]).replace(/\s/g,'').replace(/\++$/,''); }); if(form.rest==='prop') data.rest = 'prop'; }
-    const card = cardOf(form); if(card && card.cur===form.cur && card.payer===form.payer) data.acct = card.id;
+    const card = each ? null : cardOf(form); if(card && card.cur===form.cur && card.payer===form.payer) data.acct = card.id;
     const old = editingId && state.expenses.find(z=>z.id===editingId);
     if(old){ const x = old; ['shares','rate','acct','orders','rest'].forEach(k => delete x[k]); Object.assign(x, data); }
+    else if(each) split0.forEach(p => { const c = ownCard(p); state.expenses.push({id:newId(), ...data, payer:p, split:[p], ...(c ? {acct:c.id} : {})}); });
     else state.expenses.push({id:editingId || newId(), ...data});     // deleted on another phone while open here: keep this version
-    state.lastCat = cat; state.lastCur = form.cur; state.lastPayer = form.payer; state.lastMode = mode;
+    state.lastCat = cat; state.lastCur = form.cur; if(!each) state.lastPayer = form.payer; state.lastMode = mode;
     persist();
     if(editingId || !more){ closeSheet(true); return; }
-    addedCount++;
+    addedCount += each ? split0.length : 1;
     const shown = data.desc ? cat+': '+data.desc : cat;
-    form.cat = cat; form.catNew = ''; form.mode = mode; form.modeNew = ''; form.amount = ''; form.desc = ''; form.orders = {};     // date, payer, payment mode, currency, rate and split stay for the next one
-    sheetMsg = 'Saved '+shown+' ('+fmtIn(Math.round(amt), data.cur)+'). '+addedCount+' added so far.'; sheetOk = true;
+    form.cat = cat; form.catNew = ''; form.mode = mode; form.modeNew = ''; form.amount = ''; form.desc = ''; form.orders = {};     // date, payer, payment mode, currency and rate stay for the next one
+    form.each = form.uneven = form.order = false; form.shares = {}; form.auto = true; setPayer(form.payer);
+    sheetMsg = 'Saved '+shown+' ('+fmtIn(Math.round(amt), data.cur)+(each ? ' for each of '+split0.length : '')+'). '+addedCount+' added so far.'; sheetOk = true;
     render(); renderSheet({focus:'[data-ff="amount"]'});
   }
   sheetRoot.addEventListener('input', e => {
@@ -1337,8 +1369,8 @@ html.noscroll,html.noscroll body{overflow:hidden}
     if(!t.dataset.ff) return;
     form[t.dataset.ff] = t.value;
     if(t.dataset.ff==='rate' || t.dataset.ff==='amount'){ const rl = sheetRoot.querySelector('#rateText'); if(rl) rl.textContent = rateLine(); }
-    if(t.dataset.ff==='rate'){ const el = sheetRoot.querySelector('#eachText'); if(el) el.textContent = eachText(); }
-    if(t.dataset.ff==='amount'){ const el = sheetRoot.querySelector('#eachText'); if(el) el.textContent = eachText(); refreshShares(); refreshOrders(); refreshAcct(); }
+    if(t.dataset.ff==='rate'){ const el = sheetRoot.querySelector('#eachText'); if(el) el.innerHTML = eachText(); }
+    if(t.dataset.ff==='amount'){ const el = sheetRoot.querySelector('#eachText'); if(el) el.innerHTML = eachText(); refreshShares(); refreshOrders(); refreshAcct(); }
   });
   sheetRoot.addEventListener('change', e => {
     const t = e.target;
@@ -1354,7 +1386,7 @@ html.noscroll,html.noscroll body{overflow:hidden}
       const name = e.target.p.value.trim(); peopleMsg = '';
       if(!name) return;
       if(state.people.some(p=>p.toLowerCase()===name.toLowerCase())){ peopleMsg = name+' is already on the list.'; renderSheet({focus:'.add-person input'}); return; }
-      state.people.push(name); form.split.push(name); if(!form.payer) form.payer = name;
+      state.people.push(name); if(!form.payer) setPayer(name);
       persist(); render(); renderSheet({focus:'.add-person input'});
     }
   });
@@ -1368,20 +1400,26 @@ html.noscroll,html.noscroll body{overflow:hidden}
     else if(act==='sorder'){ form.order = true; form.uneven = false; renderSheet(); }
     else if(act==='orest'){ form.rest = t.dataset.v; renderSheet(); }
     else if(act==='oplus'){ const el = sheetRoot.querySelectorAll('[data-or]'); [...el].forEach(i => { if(i.dataset.or!==p) return; const v = i.value.trim(); if(v && !/\+$/.test(v)) i.value = form.orders[p] = v+'+'; i.focus(); try{ i.setSelectionRange(i.value.length, i.value.length); }catch(_){} }); }
-    else if(act==='spayer'){ form.payer = p; if(cardOf(form) && cardOf(form).payer!==p) form.acct = ''; renderSheet(); }
+    else if(act==='spayer'){ if(form.each){ form.who = form.who.includes(p) ? form.who.filter(x=>x!==p) : [...form.who,p]; renderSheet(); return; } setPayer(p); if(cardOf(form) && cardOf(form).payer!==p) form.acct = ''; renderSheet(); }
     else if(act==='seven'){ form.uneven = form.order = false; renderSheet(); }
     else if(act==='suneven'){ form.uneven = true; form.order = false; if(!Object.keys(form.shares).length) form.shares = {...(state.lastShares||{})}; renderSheet(); }
     else if(act==='sfill'){ const a = activePerson(); form.shares[a] = t.dataset.v; form.active = a; renderSheet(); }
-    else if(act==='smode'){ form.mode = form.mode===t.dataset.m && !form.acct ? '' : t.dataset.m; form.acct = ''; renderSheet({focus: form.mode==='__new' ? '[data-ff="modeNew"]' : null}); }
-    else if(act==='toggle'){ form.split = form.split.includes(p) ? form.split.filter(x=>x!==p) : [...form.split,p]; renderSheet(); }
-    else if(act==='all'){ form.split = [...state.people]; renderSheet(); }
-    else if(act==='none'){ form.split = []; renderSheet(); }
+    else if(act==='smode'){ form.mode = form.mode===t.dataset.m && !form.acct && !form.each ? '' : t.dataset.m; form.acct = ''; if(form.each) eachCur(); renderSheet({focus: form.mode==='__new' ? '[data-ff="modeNew"]' : null}); }
+    else if(act==='toggle'){ form.auto = false; form.split = form.split.includes(p) ? form.split.filter(x=>x!==p) : [...form.split,p]; renderSheet(); }
+    else if(act==='all'){ form.auto = false; form.split = [...state.people]; renderSheet(); }
+    else if(act==='none'){ form.auto = false; form.split = []; renderSheet(); }
+    else if(act==='seach'){ form.each = !form.each; if(form.each){ form.who = [...state.people]; form.uneven = form.order = false; form.acct = ''; eachCur(); } renderSheet(); }
+    else if(act==='spick'){ form.pick[p] = t.dataset.id; renderSheet(); }
+    else if(act==='dup'){     // what is on screen becomes a new expense; the saved one stays as it was
+      editingId = null; form.auto = form.split.length===1 && form.split[0]===form.payer; sheetMsg = 'This is a copy. Change what is different, then save.'; sheetOk = true;
+      renderSheet(); sheetRoot.querySelector('.sheet-body').scrollTop = 0;
+    }
     else if(act==='save-more') saveExpense(true);
     else if(act==='del-exp'){
       if(!confirm('Delete this expense?')) return;
       state.expenses = state.expenses.filter(x=>x.id!==editingId); persist(); closeSheet(true);
     }
-    else if(act==='rm-sperson'){ state.people = state.people.filter(x=>x!==p); form.split = form.split.filter(x=>x!==p); if(form.payer===p) form.payer = state.people[0]||''; peopleMsg=''; persist(); render(); renderSheet(); }
+    else if(act==='rm-sperson'){ state.people = state.people.filter(x=>x!==p); form.split = form.split.filter(x=>x!==p); if(form.payer===p) setPayer(state.people[0]||''); peopleMsg=''; persist(); render(); renderSheet(); }
     else if(act==='speople-done'){ sheetPeopleStep = false; form = blankForm(); renderSheet({focus:'[data-ff="amount"]'}); }
   });
   document.addEventListener('keydown', e => { if(e.key==='Escape' && sheetOpen) closeSheet(); });
